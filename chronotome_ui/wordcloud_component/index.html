@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Explore words in the n-gram chart</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0}#chart{position:relative;width:100%}img{display:block;width:100%;height:auto}
+#targets{position:absolute;inset:0}.term{position:absolute;cursor:pointer;background:transparent;border:0;padding:0;border-radius:2px}
+.term:hover{background:rgba(255,215,100,.10)}
+.term:focus-visible,.term[aria-pressed=true]{outline:2px solid #985331}
+.term[aria-pressed=true]{background:rgba(255,215,100,.2)}
+</style></head><body><main id="chart"><img id="image" alt="Word cloud. Select a term to read its source text."><div id="targets" role="group" aria-label="Terms in the word cloud"></div></main>
+<script src="cloud.js"></script></body></html>

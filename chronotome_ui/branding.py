@@ -165,7 +165,7 @@ def apply_brand_theme() -> None:
         .stApp [data-baseweb="select"],
         .stApp [data-baseweb="input"],
         .stApp textarea,
-        .stApp input,
+        .stApp input:not([data-testid="stMultiSelect"] input),
         .stApp [data-testid="stNumberInput"] > div,
         .stApp [data-testid="stTextInput"] > div {{
           background-color: var(--chronotome-surface-soft) !important;
@@ -184,7 +184,7 @@ def apply_brand_theme() -> None:
           opacity: 1 !important;
         }}
         .stApp [data-baseweb="select"] > div,
-        .stApp [data-baseweb="select"] [role="combobox"],
+        .stApp [data-testid="stSelectbox"] [role="combobox"],
         .stApp [data-baseweb="select"] [data-baseweb="tag"],
         .stApp [data-testid="stSelectbox"] > div > div,
         .stApp [data-testid="stMultiSelect"] > div > div {{
@@ -319,6 +319,11 @@ def apply_brand_theme() -> None:
         .stDownloadButton > button:not([kind="primary"]) * {{
           color: var(--chronotome-text) !important;
         }}
+        [data-testid="stSidebar"] .stButton > button:disabled {{
+          opacity: 0.5;
+          cursor: not-allowed;
+          border-color: transparent;
+        }}
         [data-testid="stAlert"] {{
           background: var(--chronotome-surface-soft);
           color: var(--chronotome-text);
@@ -409,6 +414,71 @@ def apply_brand_theme() -> None:
           background: {LIGHT["surface"]} !important;
           color: {LIGHT["text"]} !important;
         }}
+        /* Use smaller type and controls without compressing the page's vertical rhythm. */
+        [data-testid="stMainBlockContainer"] h1 {{ font-size: clamp(1.65rem, 2.5vw, 2rem); }}
+        [data-testid="stMainBlockContainer"] h2 {{ font-size: 1.5rem; }}
+        [data-testid="stMainBlockContainer"] h3 {{ font-size: 1.22rem; }}
+        [data-testid="stMainBlockContainer"] h4 {{ font-size: 1.06rem; }}
+        [data-testid="stMainBlockContainer"] h5 {{ font-size: 0.98rem; }}
+        [data-testid="stMainBlockContainer"] [data-testid="stMarkdown"] :is(p, li) {{
+          font-size: 0.9375rem;
+          line-height: 1.5;
+        }}
+        [data-testid="stMainBlockContainer"] div[data-testid="stMetric"] {{
+          padding: 0.55rem 0.75rem;
+          gap: 0.35rem;
+          border-radius: 0.65rem;
+        }}
+        [data-testid="stMainBlockContainer"] [data-testid="stMetricValue"],
+        [data-testid="stMainBlockContainer"] [data-testid="stMetricValue"] p {{
+          font-size: 1.55rem;
+          line-height: 1.2;
+        }}
+        [data-testid="stMainBlockContainer"] [data-testid="stExpander"] summary {{
+          padding-block: 0.4rem;
+        }}
+        [data-testid="stMainBlockContainer"] :is(.stButton > button, .stDownloadButton > button,
+            .stLinkButton > a, [data-testid="stFormSubmitButton"] button) {{
+          min-height: 2.125rem;
+          padding: 0.25rem 0.65rem;
+        }}
+        [data-testid="stSidebar"] .st-key-workflow-navigation,
+        [data-testid="stSidebar"] .st-key-workflow-navigation > [data-testid="stVerticalBlock"] {{
+          gap: 0.75rem;
+        }}
+        [data-testid="stSidebar"] .st-key-workflow-navigation {{
+          margin-block-start: 1rem;
+        }}
+        [data-testid="stSidebar"] .st-key-workflow-navigation :is(p, [data-testid="stCaptionContainer"]) {{
+          font-size: 0.85rem;
+          line-height: 1.4;
+        }}
+        [data-testid="stSidebar"] .st-key-workflow-navigation .stButton > button {{
+          min-height: 2rem;
+          padding: 0.25rem 0.65rem;
+          justify-content: flex-start;
+          text-align: start;
+          border-radius: 0.45rem;
+        }}
+        [data-testid="stSidebar"] .chronotome-sidebar-brand {{
+          box-sizing: border-box;
+          width: min(100%, 12rem);
+          background: rgba(247, 243, 232, 0.92);
+          border: 1px solid rgba(198, 160, 74, 0.55);
+          border-radius: 0.65rem;
+          padding: 0.4rem 0.6rem;
+        }}
+        [data-testid="stSidebar"] .chronotome-sidebar-brand img {{
+          display: block;
+          width: 100%;
+        }}
+        @media (pointer: coarse) {{
+          [data-testid="stMainBlockContainer"] :is(.stButton > button, .stDownloadButton > button,
+              .stLinkButton > a, [data-testid="stFormSubmitButton"] button),
+          [data-testid="stSidebar"] .st-key-workflow-navigation .stButton > button {{
+            min-height: 2.5rem;
+          }}
+        }}
         </style>
         """,
         unsafe_allow_html=True,
@@ -422,14 +492,8 @@ def render_sidebar_brand() -> None:
         encoded = base64.b64encode(path.read_bytes()).decode("ascii")
         st.markdown(
             f"""
-            <div style="
-                background:rgba(247,243,232,0.92);
-                border:1px solid rgba(198,160,74,0.55);
-                border-radius:18px;
-                padding:0.75rem 0.9rem;
-                margin:0.25rem 0 1.15rem 0;
-                box-shadow:0 10px 28px rgba(0,0,0,0.16);">
-                <img src="data:image/png;base64,{encoded}" style="width:100%;display:block;" />
+            <div class="chronotome-sidebar-brand">
+                <img src="data:image/png;base64,{encoded}" alt="Chronotome" />
             </div>
             """,
             unsafe_allow_html=True,
@@ -438,11 +502,11 @@ def render_sidebar_brand() -> None:
         st.markdown(
             f"""
             <div style="
-                font-size:1.55rem;font-weight:750;letter-spacing:0.02em;
-                color:{BRAND["paper"]};margin-bottom:0.1rem;">
+                font-size:1.35rem;font-weight:750;letter-spacing:0.02em;
+                color:var(--chronotome-text);margin-bottom:0.1rem;">
                 Chronotome
             </div>
-            <div style="color:{BRAND["gold"]};font-size:0.85rem;margin-bottom:0.65rem;">
+            <div style="color:var(--chronotome-accent);font-size:0.8rem;">
                 bibliometric time maps
             </div>
             """,

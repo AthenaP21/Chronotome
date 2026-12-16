@@ -6,6 +6,7 @@ import json
 import re
 import unicodedata
 from collections import Counter
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -38,8 +39,12 @@ COUNTRY_CANONICAL_ALIASES = {
     "republic of türkiye": "Republic of Türkiye",
     "republic of turkiye": "Republic of Türkiye",
     "korea, republic of": "South Korea",
+    "korea republic of": "South Korea",
     "republic of korea": "South Korea",
     "south korea": "South Korea",
+    "taiwan": "Taiwan",
+    "taiwan, province of china": "Taiwan",
+    "taiwan province of china": "Taiwan",
 }
 
 INSTITUTION_ALIASES_BACKUP = {
@@ -113,8 +118,81 @@ ACRONYM_FIXES = {
     "Esac": "ESAC", "Eso": "ESO", "Asi": "ASI",
 }
 
-MAX_PLANCK_PATTERN = re.compile(r"\bmax\s*(?:planck)?\s*(?:institute|inst)?\b", re.I)
-CSIC_PATTERN = re.compile(r"\b(?:csic|inta|consejo superior de investigaciones|centro de astrobiologia)\b", re.I)
+MAX_PLANCK_PATTERN = re.compile(r"\bmax[\s‐‑–-]*planck\b", re.I)
+# INTA has its own aliases. Keep the existing CAB/explicit-CSIC treatment
+# until the joint centre's attribution policy is reviewed.
+CSIC_PATTERN = re.compile(r"\b(?:csic|consejo superior de investigaciones|centro de astrobiologia)\b", re.I)
+_ABBREVIATIONS = {pattern[2:-2].lower(): (pattern[2:-2], value)
+                  for pattern, value in ABBREV_REPLACEMENTS.items()}
+_ABBREVIATION_PATTERN = re.compile("|".join(ABBREV_REPLACEMENTS), re.I)
+
+_UNIVERSITY = re.compile(
+    r"\b(?:university|universidad|universidade|universitas|universiti|universitat|"
+    r"universita|universite|universitet|universitesi|uniwersytet|hochschule|"
+    r"yliopisto|egyetem|universitetscentrum|polytechnic|politecnico|penn state)\b", re.I,
+)
+# An unfamiliar language-specific name can supply positive evidence when
+# no other institution is found. It should not outrank an already named unit.
+_ADDITIONAL_INSTITUTION_CUE = re.compile(
+    r"\b(?:universiteit|universitetet|univerza|universitatsklinikum|universitatsspital)\b", re.I,
+)
+_INSTITUTION = re.compile(
+    r"\b(?:colleges?|institut(?:e|o|et)?|academy|academia|akademie|ecole|school|"
+    r"compan(?:y|ies)|cent(?:er|re|ro)|hospital|agency|museum|museo|"
+    r"observator(?:y|io|ie)|observatoire|zentrum|minister(?:y|io|o)|"
+    r"national\s+(?:[\w-]+\s+){0,3}laboratory|laboratoire|laboratorio|"
+    r"systems|government|consejo|consiglio)\b", re.I,
+)
+_NATIONAL_LABORATORY = re.compile(r"^laborato(?:ry|rio|ire)\s+(?:national|nacional|nationale)\b", re.I)
+_ORG_ACRONYM = re.compile(
+    r"\b(?:nasa|cnrs|cnr|unifesp|dlr|ucla|ufmg|cicese|kfki|uc irvine|"
+    r"eth zurich|ku leuven|esa|esac|esoc|jaxa|caltech|mit|csic|inta|uclouvain|cineca)\b", re.I,
+)
+_LEGAL_SUFFIX = re.compile(
+    r"\b(?:ltd|limited|inc|incorporated|co|corp|corporation|gmbh|llc|s\.?l|s\.?r\.?l|s\.?p\.?a)\.?$", re.I,
+)
+_ACRONYM_WORD_BOUNDARY = re.compile(r"(?<=[A-Z])(?=[A-Z][a-z])")
+_STREET_TERM = re.compile(
+    r"\b(?:boulevard|street|avenue|blvd|pkwy|hwy|road|rd|drive|dr|suite|floor|"
+    r"rue|via|viale|strasse|straße|str|ave|avenida|allee|st)\b", re.I,
+)
+_STREET_START = re.compile(
+    r"^(?:p\.?\s*o\.?\s*box|postfach|case\s+postale|apartado|boulevard|"
+    r"rue|avenue|avenida|via|viale|allee|sokak)\b", re.I,
+)
+# Require an address number for "Way", which also appears in research names
+# (for example, Milky Way). A named French square starts with "Place" and
+# at least two capitalized name components in the imported address.
+_NUMBERED_WAY = re.compile(r"^\d+[a-z]?\s+.+\bway\b", re.I)
+_FRENCH_SQUARE = re.compile(r"^(?i:place)(?:\s+[A-Z][\w'’.-]*){2,}$")
+_CAMPUS_OR_LOCALITY = re.compile(
+    r"^(?:campus|ciudad\s+universit(?:aria|y)|compl(?:esso)?\s+universit(?:ario|y)"
+    r")\b|\b(?:mahallesi|mah)\.?$|^(?:college park|university p(?:ark|k)|center valley)$", re.I,
+)
+# These standalone fragments are only geographic evidence in an affiliation.
+# Keep any legacy lookup keys intact, but don't count the address as an institution.
+_ADDRESS_ONLY_ALIAS = re.compile(r"^(?:oxford|(?:osawa\s+\d+(?:[-\s]+\d+)*,?\s+)?mitaka)$", re.I)
+_UNIT_START = re.compile(
+    r"^(?:department|faculty|fac\b|division|div\b|laboratory|group|office|"
+    r"departamento|departement|dipartimento|computational\s+physics)\b", re.I,
+)
+_GENERIC_UNIT = re.compile(
+    r"^(?:college|school|faculty|department|chair|division|group)\s+(?:of|for)\b"
+    r"|^(?:astrophysics group|astronomy\s*&\s*astrophysics group|international faculty"
+    r"|cto office|independent research(?:er)?|independent scholar"
+    r"|(?:caac\s+)?senior engineer of aviation meteorology"
+    r"|observatory|observatoire|observatorio|technology)$", re.I,
+)
+_FELLOWSHIP_STATUS = re.compile(r"^(?:[\w–—-]+\s+){0,6}fellow(?:s|ship)?$", re.I)
+_FUNDING_SCHEME = re.compile(
+    r"^(?:presto|marie\s+(?:sk[lł]odowska[\s‐‑–—-]+)?curie\s+(?:act|actions?)(?:\s+\(msca\))?)$",
+    re.I,
+)
+_ACKNOWLEDGMENT = re.compile(
+    r"^(?:(?:this\s+(?:work|research)\s+is\s+)?based\s+on\s+observations?"
+    r"|observations?\s+obtained\s+at)\b", re.I,
+)
+_POSTCODE_START = re.compile(r"^(?:[a-z]{1,3}[- ]?)?\d{4,6}(?:[- ]|$)", re.I)
 
 
 @dataclass
@@ -145,7 +223,7 @@ def _read_json_bytes(uploaded_file) -> tuple[str, bytes]:
     if uploaded_file is None:
         path = Path(__file__).with_name("institutions.json")
         if path.exists():
-            return "Bundled Zenodo institutions.json", path.read_bytes()
+            return "Bundled Chronotome institutions.json", path.read_bytes()
         return "Embedded backup aliases", json.dumps(
             INSTITUTION_ALIASES_BACKUP, ensure_ascii=False, indent=2
         ).encode("utf-8")
@@ -175,29 +253,41 @@ def validate_institution_alias_json(uploaded_file=None) -> dict:
 
     flattened: dict[str, str] = {}
     collisions: list[dict] = []
+    collision_keys: set[tuple[str, str, str]] = set()
 
     def safe_put(key: str, canonical: str, origin: str):
         if not key:
             return
         if key in flattened and flattened[key] != canonical:
-            collisions.append({"Lookup key": key, "Kept canonical": flattened[key],
-                               "Conflicting canonical": canonical, "Origin": origin})
+            conflict = (key, flattened[key], canonical)
+            if conflict not in collision_keys:
+                collision_keys.add(conflict)
+                collisions.append({"Lookup key": key, "Kept canonical": flattened[key],
+                                   "Conflicting canonical": canonical, "Origin": origin})
             return
         flattened[key] = canonical
 
     json_canonicals = set()
     alias_count = 0
     blank_aliases = 0
+    explicit_entries = []
     for official_name, aliases in data.items():
         canonical = _canonicalize_display_name(official_name)
         json_canonicals.add(canonical)
         safe_put(create_lookup_key(canonical), canonical, "JSON canonical")
+        explicit_entries.append((canonical, canonical, "canonical"))
         for alias in aliases:
             if not alias.strip():
                 blank_aliases += 1
                 continue
             safe_put(create_lookup_key(alias), canonical, "JSON alias")
+            explicit_entries.append((alias, canonical, "alias"))
             alias_count += 1
+
+    # Established literal keys outrank generated keys, even if the literal
+    # key appears later in the dictionary. Report any competing names.
+    for label, canonical, source in explicit_entries:
+        safe_put(create_lookup_key(_normalize_institution(label)), canonical, f"Normalized JSON {source}")
 
     backup_added = 0
     backup_ignored = []
@@ -208,13 +298,11 @@ def validate_institution_alias_json(uploaded_file=None) -> dict:
             continue
         true_canonical = flattened[backup_key]
         for alias in aliases:
-            key = create_lookup_key(alias)
-            if key not in flattened:
-                flattened[key] = true_canonical
-                backup_added += 1
-            elif flattened[key] != true_canonical:
-                collisions.append({"Lookup key": key, "Kept canonical": flattened[key],
-                                   "Conflicting canonical": true_canonical, "Origin": "Backup enrichment"})
+            keys = dict.fromkeys((create_lookup_key(alias), create_lookup_key(_normalize_institution(alias))))
+            for key in keys:
+                if key and key not in flattened:
+                    backup_added += 1
+                safe_put(key, true_canonical, "Backup enrichment")
     return {
         "name": name, "content": content, "data": data, "lookup": flattened,
         "summary": {
@@ -240,47 +328,84 @@ def remove_random_punctuation(text: str) -> str:
     text = re.sub(r"\.\s+(of|the|a|an)\b", r" \1", text, flags=re.I)
     text = re.sub(r"\.+", ".", text)
     text = re.sub(r"\s+\.", ".", text)
-    text = re.sub(r"\.(\s+|$)", "", text)
+    text = re.sub(r"\.(\s+|$)", r"\1", text)
     text = re.sub(r"^\)|\($", "", text)
     return re.sub(r"\s{2,}", " ", text).strip()
 
 
-def apply_abbrev_replacements(text: str, stats: ResolutionStats) -> str:
-    for pattern, replacement in ABBREV_REPLACEMENTS.items():
-        text, count = re.subn(pattern, replacement, text, flags=re.I)
-        if count:
-            clean_pattern = pattern.replace("\\b", "")
-            stats.abbreviations[f"{clean_pattern} → {replacement}"] += count
-    return text
+def apply_abbrev_replacements(text: str, stats: ResolutionStats | None = None) -> str:
+    def expand(match: re.Match) -> str:
+        abbreviated, replacement = _ABBREVIATIONS[match.group().lower()]
+        if stats is not None:
+            stats.abbreviations[f"{abbreviated} → {replacement}"] += 1
+        return replacement
+
+    return _ABBREVIATION_PATTERN.sub(expand, text)
+
+
+def _normalize_institution(value: str, stats: ResolutionStats | None = None) -> str:
+    normalized = apply_abbrev_replacements(remove_random_punctuation(normalize_diacritics(value)), stats)
+    parent, comma, suffix = normalized.rpartition(",")
+    # A comma before an incorporated company's legal form is formatting, not
+    # an organization boundary. Leave other commas (e.g. campus names) intact.
+    if comma and _LEGAL_SUFFIX.fullmatch(suffix.strip()):
+        return f"{parent.rstrip()} {suffix.strip()}"
+    return normalized
+
+
+def _institution_alias_key(raw: str, normalized: str, lookup: dict[str, str]) -> str | None:
+    # Fused acronyms such as KULeuven are only accepted when this whitespace
+    # repair produces an already-known name. Do not infer new aliases.
+    for value in (raw, normalized, _ACRONYM_WORD_BOUNDARY.sub(" ", normalized)):
+        key = create_lookup_key(value)
+        if key in lookup:
+            return key
+    qualifier = re.fullmatch(r"(.+?)\s*\(([^()]*)\)", normalized)
+    if qualifier:
+        base, suffix = (create_lookup_key(value) for value in qualifier.groups())
+        # A repeated label/acronym is not a campus or unit descriptor. Drop
+        # it only when both spellings explicitly identify the same institution.
+        if base in lookup and suffix in lookup and lookup[base] == lookup[suffix]:
+            return base
+    return None
+
+
+def _institution_override(clean: str) -> tuple[str, str | None] | None:
+    """Return a forced canonical label and, where relevant, its audit pattern."""
+    lower = clean.lower()
+    if re.search(r"\beth\b", lower) and "zurich" in lower:
+        return "ETH Zurich", None
+    if "ku leuven" in lower or "katholieke universiteit leuven" in lower:
+        return "KU Leuven", None
+    if "academy of sciences cr" in lower:
+        return "Academy of Sciences of the Czech Republic", None
+    if re.search(r"\besoc\b|\beuropean space operations\b", lower):
+        return "European Space Operations Centre", None
+    if MAX_PLANCK_PATTERN.search(lower):
+        return "Max Planck Institute", "Max Planck Pattern"
+    if CSIC_PATTERN.search(lower):
+        return "CSIC", "CSIC Pattern"
+    if re.search(r"\bucla\b", lower):
+        return "University of California Los Angeles", None
+    if re.search(r"\bdlr\b", lower.split(" (", 1)[0]):
+        return "DLR", None
+    return None
 
 
 def standardize_institution_name(institution, lookup: dict[str, str], stats: ResolutionStats):
     """Standardize an extracted institution using notebook rules and aliases."""
     if pd.isna(institution) or not str(institution).strip():
         return None
-    clean = normalize_diacritics(str(institution))
-    clean = apply_abbrev_replacements(remove_random_punctuation(clean), stats)
-    lower = clean.lower()
-    if "eth" in lower and "zurich" in lower:
-        return "ETH Zurich"
-    if "ku leuven" in lower or "katholieke universiteit leuven" in lower:
-        return "KU Leuven"
-    if "academy of sciences cr" in lower:
-        return "Academy of Sciences of the Czech Republic"
-    if "esoc" in lower or "european space operat" in lower:
-        return "European Space Operations Centre"
-    if MAX_PLANCK_PATTERN.search(lower):
-        stats.complex_patterns["Max Planck Pattern"] += 1
-        return "Max Planck Institute"
-    if CSIC_PATTERN.search(lower):
-        stats.complex_patterns["CSIC/INTA Pattern"] += 1
-        return "CSIC"
-    if "ucla" in lower:
-        return "University of California Los Angeles"
-    if "dlr" in lower:
-        return "DLR"
-    key = create_lookup_key(lower)
-    if key in lookup:
+    raw = str(institution)
+    clean = _normalize_institution(raw, stats)
+    forced = _institution_override(clean)
+    if forced is not None:
+        canonical, pattern = forced
+        if pattern is not None:
+            stats.complex_patterns[pattern] += 1
+        return canonical
+    key = _institution_alias_key(raw, clean, lookup)
+    if key is not None:
         canonical = lookup[key]
         stats.aliases[f"{key} → {canonical}"] += 1
         return canonical
@@ -308,65 +433,144 @@ def clean_affiliations(affiliation):
     return re.sub(r"\s*,\s*", ", ", text.strip())
 
 
-def extract_institution_custom(affiliation):
-    """Select the most institution-like comma component using notebook weights."""
+def _affiliation_parts(text: str) -> list[str]:
+    """Split addresses on commas, preserving institutional qualifiers in parentheses."""
+    if text.count("(") != text.count(")"):
+        # Malformed imported text must not swallow the rest of the address.
+        return [part.strip() for part in text.split(",") if part.strip()]
+    parts = []
+    depth = start = 0
+    for position, char in enumerate(text):
+        if char == "(":
+            depth += 1
+        elif char == ")" and depth:
+            depth -= 1
+        elif char == "," and depth == 0:
+            parts.append(text[start:position].strip())
+            start = position + 1
+    parts.append(text[start:].strip())
+    return [part for part in parts if part]
+
+
+def _address_fragment(part: str) -> bool:
+    return bool(
+        _CAMPUS_OR_LOCALITY.search(part)
+        or _STREET_START.search(part)
+        or _NUMBERED_WAY.search(part)
+        or _FRENCH_SQUARE.fullmatch(part)
+        or _POSTCODE_START.search(part)
+        or (_STREET_TERM.search(part) and (
+            re.search(r"\b\d+\b", part)
+            or re.search(r"[- ](?:strasse|straße|street|road|avenue|drive|st|ave|rd)\.?$", part, re.I)
+        ))
+        or re.fullmatch(r"[\d\s\-]+", part)
+    )
+
+
+def extract_institution_custom(
+    affiliation,
+    lookup: dict[str, str] | None = None,
+    *,
+    known_candidates: set[str] | None = None,
+):
+    """Select one institution; optionally collect explicit dictionary matches for review."""
     if pd.isna(affiliation) or not str(affiliation).strip():
         return None
-    parts = [re.sub(r"\s*\(.*?\)", "", part.strip()) for part in str(affiliation).split(",") if part.strip()]
-    if not parts:
+    parts = _affiliation_parts(str(affiliation))
+    if not parts or _ACKNOWLEDGMENT.match(parts[0]):
         return None
-    institution_keywords = ["university", "college", "institute", "polytechnic", "academy", "ecole",
-        "school", "universidad", "universitas", "universiti", "company", "center", "hospital", "agency",
-        "universidade", "universitat", "universita", "universite", "unesp", "centro", "observatory",
-        "observatorio", "systems", "instituto", "institution", "politecnico", "minister", "ministero",
-        "museum", "museo", "zentrum"]
-    high_confidence = ["eth zurich", "dlr", "ucla", "ufmg", "cicese", "kfki", "uc irvine",
-                       "ku leuven", "caltech", "mit"]
-
-    def score(part):
-        lower = part.lower()
-        value = -50 if re.match(r"^\s*\d+", lower) else 0
-        for indicator in ["boulevard", "street", "avenue", "box", "blvd", "pkwy", "hwy", "road", "rd",
-                          "drive", "dr", "suite", "floor", "ste", "rue", "way", "viale", "esp", "pr",
-                          "str", "strasse", "ave", "av", "avenida", "allee"]:
-            if re.search(r"\b" + indicator + r"\b", lower): value -= 20
-        weighted = {"nasa": 20, "cnrs": 15, "unifesp": 15, "museum": 15, "museo": 15,
-                    "zentrum": 10, "dlr": 15, "ucla": 15, "ufmg": 15, "cicese": 15, "kfki": 15,
-                    "uc irvine": 15, "ministero": 15, "eth zurich": 35, "esa": 20, "jaxa": 20}
-        for term, weight in weighted.items():
-            if term in lower: value += weight
-        if re.search(r"\bcnr\b", lower) and len(part) < 10: value += 15
-        if (re.search(r"\beth\b", lower) and "zurich" in lower) or "ku leuven" in lower: value += 15
-        for term in ["university", "universidad", "universitas", "universidade", "universiti",
-                     "universitat", "universita", "universite"]:
-            if re.search(r"\b" + term + r"\b", lower): value += 40
-        if re.search(r"\buniv\b", lower) and value > -15: value += 40
-        for term, weight in {"college": 2, "institute": 2, "instituto": 2, "polytechnic": 2,
-                             "politecnico": 2, "academy": 2, "ecole": 2, "school": 3, "center": 1.5,
-                             "centro": 1.5, "observatory": 1.5, "observatorio": 1.5, "institution": .5,
-                             "hospital": 1, "company": .5, "agency": .5, "systems": .5,
-                             "technology": .1, "minister": 2, "ministero": 2}.items():
-            if term in lower: value += weight
-        departments = ["department", "faculty", "division", "research", "lab", "group", "laboratory",
-                       "departamento", "dipartimento", "grupo", "section", "sezione", "unité", "unidad"]
-        if any(lower.startswith(term) for term in departments): value -= 3
-        value -= sum(.5 for term in departments if term in lower)
-        return value + len(part) / 100
-
-    candidates = []
+    lookup = lookup or {}
+    candidates: list[tuple[float, str]] = []
+    known_spans: list[tuple[int, int, str]] | None = [] if known_candidates is not None else None
+    first_plausible = None
+    rejected_locality_alias = False
     for position, part in enumerate(parts):
-        lower = part.lower()
-        if (any(term in lower for term in institution_keywords) or any(term in lower for term in high_confidence)
-                or any(term in lower for term in ("nasa", "esa", "jaxa", "univ"))):
-            candidates.append((position, part, score(part)))
-    return max(candidates, key=lambda item: item[2])[1] if candidates else parts[0]
+        normalized = _normalize_institution(part)
+        if _ADDRESS_ONLY_ALIAS.fullmatch(normalized):
+            rejected_locality_alias = True
+            continue
+        if (_address_fragment(normalized) or _LEGAL_SUFFIX.fullmatch(normalized)
+                or _FUNDING_SCHEME.fullmatch(normalized)):
+            continue
+        key = _institution_alias_key(part, normalized, lookup)
+        known = key is not None
+        if key is not None and known_spans is not None:
+            forced = _institution_override(normalized)
+            known_spans.append((position, position + 1, forced[0] if forced else lookup[key]))
+        university = _UNIVERSITY.search(normalized)
+        national_laboratory = _NATIONAL_LABORATORY.search(normalized)
+        institution = _INSTITUTION.search(normalized) or national_laboratory
+        additional_cue = _ADDITIONAL_INSTITUTION_CUE.search(normalized)
+        acronym = _ORG_ACRONYM.search(normalized)
+        company = _LEGAL_SUFFIX.search(normalized)
+        max_planck = MAX_PLANCK_PATTERN.search(normalized)
+        generic = (
+            _GENERIC_UNIT.search(part) or _FELLOWSHIP_STATUS.fullmatch(part)
+            or (_UNIT_START.search(normalized) and not national_laboratory)
+        )
+        if max_planck:
+            # A named Max Planck affiliation is preferred even if a generic
+            # faculty or a partner university appears in the same address.
+            candidates.append((120 + min(len(part), 100) / 100, part))
+            continue
+        if not generic and position == 0:
+            first_plausible = part
+        if (known or university or acronym or company
+                or ((institution or additional_cue) and not generic)):
+            score = (
+                (40 if university else 0) + (18 if known else 0)
+                + (10 if acronym else 0) + (6 if company else 0)
+                + (4 if institution and not university else 0) - (6 if generic else 0)
+            )
+            # Don't let a slightly longer spelling outrank an earlier
+            # recognized alias of the same kind in a joint affiliation.
+            candidates.append((score + (0 if known else min(len(part), 100) / 100), part))
+
+        # Match comma-containing organization names when explicitly listed
+        # in the dictionary. Do not combine arbitrary adjacent address fields.
+        if lookup:
+            for end in range(position + 2, min(position + 4, len(parts) + 1)):
+                joined = ", ".join(parts[position:end])
+                normalized_joined = _normalize_institution(joined)
+                key = _institution_alias_key(joined, normalized_joined, lookup)
+                if key is not None and not _ADDRESS_ONLY_ALIAS.fullmatch(normalized_joined):
+                    score = 30 + (40 if _UNIVERSITY.search(joined) else 0)
+                    candidates.append((score + min(len(joined), 100) / 100, joined))
+                    if known_spans is not None and not _address_fragment(normalized_joined):
+                        forced = _institution_override(normalized_joined)
+                        known_spans.append((position, end, forced[0] if forced else lookup[key]))
+
+    if known_candidates is not None and known_spans:
+        # A prefix such as "University of Maryland" is not a second
+        # institution when the whole name "University of Maryland, College Park"
+        # also matches. Keep longest matches before testing for distinct names.
+        next_position = 0
+        for start, end, name in sorted(known_spans, key=lambda span: (span[0], -span[1])):
+            if start >= next_position:
+                known_candidates.add(name)
+                next_position = end
+
+    if candidates:
+        return max(candidates, key=lambda item: item[0])[1]
+    # Don't replace a rejected locality alias with an unsupported first token
+    # (for example, a program acronym with no matched institution in the row).
+    if (not rejected_locality_alias and first_plausible is not None
+            and not canonicalize_country_name(first_plausible)):
+        return first_plausible
+    return None
 
 
 def extract_country(affiliation):
+    """Preserve recognized country suffixes containing an internal comma."""
     if pd.isna(affiliation) or not str(affiliation).strip():
         return None
     parts = [part.strip() for part in str(affiliation).split(",") if part.strip()]
-    return parts[-1] if len(parts) > 1 else None
+    if len(parts) < 2:
+        return None
+    compound_suffix = ", ".join(parts[-2:])
+    if compound_suffix.casefold() in COUNTRY_CANONICAL_ALIASES:
+        return compound_suffix
+    return parts[-1]
 
 
 def canonicalize_country_name(value, stats: ResolutionStats | None = None):
@@ -419,8 +623,60 @@ def _counter_table(counter: Counter, item_name: str, limit=None) -> pd.DataFrame
     return pd.DataFrame(rows, columns=[item_name, "Occurrences"])
 
 
-def resolve_entities(data: pd.DataFrame, alias_json_file=None) -> dict:
-    """Create affiliation-level and article-level standardized entity tables."""
+def _review_joint_affiliations(
+    joint_counts: Counter,
+    lookup: dict[str, str],
+    joint_affiliation_credits: Mapping[str, Iterable[str]] | None,
+) -> tuple[pd.DataFrame, dict[str, list[str]]]:
+    """Validate publication-only credits against exact recognized address evidence."""
+    if joint_affiliation_credits is not None and not isinstance(joint_affiliation_credits, Mapping):
+        raise ValueError("Joint affiliation credits must map cleaned addresses to institution names.")
+    approvals: dict[str, list[str]] = {}
+    for address, names in (joint_affiliation_credits or {}).items():
+        if not isinstance(address, str) or not address.strip():
+            raise ValueError("Joint affiliation credit requires an exact, nonempty cleaned address.")
+        if isinstance(names, (str, bytes, Mapping)) or not isinstance(names, Iterable):
+            raise ValueError("Joint affiliation credits for an address must be a list of institution names.")
+        names = list(names)
+        if not all(isinstance(name, str) and name.strip() for name in names):
+            raise ValueError("Each joint affiliation credit must name one recognized institution.")
+        approvals[address] = sorted(set(names))
+
+    audit_rows = []
+    credited: dict[str, list[str]] = {}
+    for (address, raw, named), count in joint_counts.most_common():
+        selected = standardize_institution_name(raw, lookup, ResolutionStats())
+        eligible = [name for name in named if name != selected]
+        extras = approvals.pop(address, [])
+        invalid = set(extras) - set(eligible)
+        if invalid:
+            raise ValueError(
+                f"Cannot give additional credit to {', '.join(sorted(invalid))} for this cleaned address. "
+                "Choose from the recognized additional institutions in the joint affiliation review."
+            )
+        if extras:
+            credited[address] = extras
+        audit_rows.append((address, "; ".join(named), selected, count, eligible, extras))
+    if approvals:
+        raise ValueError(
+            f"No joint affiliation review candidates for cleaned address: {next(iter(approvals))!r}"
+        )
+    return pd.DataFrame(
+        audit_rows,
+        columns=[
+            "Affiliations_Cleaned", "Known canonical candidates", "Selected institution", "Occurrences",
+            "Additional institutions eligible for review", "Additional institutions credited",
+        ],
+    ), credited
+
+
+def resolve_entities(
+    data: pd.DataFrame,
+    alias_json_file=None,
+    *,
+    joint_affiliation_credits: Mapping[str, Iterable[str]] | None = None,
+) -> dict:
+    """Resolve entities; reviewed additional credit never supplies network evidence."""
     if "Affiliations" not in data.columns:
         raise ValueError("The dataset is missing the required 'Affiliations' column.")
     if data.empty:
@@ -435,29 +691,59 @@ def resolve_entities(data: pd.DataFrame, alias_json_file=None) -> dict:
     ).explode("Affiliations_Cleaned")
     exploded["Affiliations_Cleaned"] = exploded["Affiliations_Cleaned"].astype(str).str.strip()
     exploded = exploded[exploded["Affiliations_Cleaned"].ne("")].copy()
-    exploded["Institution_Raw"] = exploded["Affiliations_Cleaned"].apply(extract_institution_custom)
+    lookup = alias_info["lookup"]
+    joint_counts: Counter[tuple[str, str | None, tuple[str, ...]]] = Counter()
+
+    def extract_for_audit(affiliation: str) -> str | None:
+        named: set[str] = set()
+        institution = extract_institution_custom(affiliation, lookup, known_candidates=named)
+        if len(named) > 1:
+            joint_counts[(affiliation, institution, tuple(sorted(named)))] += 1
+        return institution
+
+    exploded["Institution_Raw"] = exploded["Affiliations_Cleaned"].apply(extract_for_audit)
     exploded["Country_Raw"] = exploded["Affiliations_Cleaned"].apply(extract_country)
     exploded["Institution_Extracted"] = exploded["Institution_Raw"].apply(
-        lambda value: standardize_institution_name(value, alias_info["lookup"], stats)
+        lambda value: standardize_institution_name(value, lookup, stats)
     )
+    multiple_named_institutions, credited_addresses = _review_joint_affiliations(
+        joint_counts, lookup, joint_affiliation_credits,
+    )
+    exploded["Institutions_Credited"] = [
+        ([primary] if pd.notna(primary) else []) + credited_addresses.get(address, [])
+        for address, primary in zip(exploded["Affiliations_Cleaned"], exploded["Institution_Extracted"])
+    ]
+    unresolved_institutions = exploded.loc[
+        exploded["Institution_Extracted"].isna(), "Affiliations_Cleaned"
+    ].value_counts().rename_axis("Unresolved affiliation").reset_index(name="Occurrences")
     exploded["Country_Standardized"] = exploded["Country_Raw"].apply(
         lambda value: unify_country_alias(value, stats)
     )
-    keep = [column for column in ["Article_Index", "Title", "Publication Year", "DOI",
-        "Affiliations_Cleaned", "Institution_Raw", "Institution_Extracted", "Country_Raw",
-        "Country_Standardized"] if column in exploded]
+    keep = [column for column in ["Chronotome_ID", "Article_Index", "Title", "Publication Year", "DOI",
+        "Affiliations_Cleaned", "Institution_Raw", "Institution_Extracted", "Institutions_Credited",
+        "Country_Raw", "Country_Standardized"] if column in exploded]
     affiliation_table = exploded[keep].copy().dropna(subset=["Institution_Extracted"])
     countries = exploded.groupby("Article_Index")["Country_Standardized"].apply(
         lambda values: sorted(set(values.dropna()))
     )
-    institutions = exploded.groupby("Article_Index")["Institution_Extracted"].apply(
+    network_institutions = exploded.groupby("Article_Index")["Institution_Extracted"].apply(
         lambda values: sorted(set(values.dropna()))
     )
+    publication_institutions = network_institutions
+    if credited_addresses:
+        publication_institutions = exploded.groupby("Article_Index")["Institutions_Credited"].apply(
+            lambda rows: sorted({name for institutions in rows for name in institutions})
+        )
     article_summary = data.copy().reset_index(drop=True)
+    # Keep the address-table join key when a downstream stage filters or reorders papers.
+    article_summary["Article_Index"] = articles["Article_Index"]
     article_summary["Countries_Extracted"] = article_summary.index.to_series().map(countries).apply(
         lambda value: value if isinstance(value, list) else []
     )
-    article_summary["Institutions_Extracted"] = article_summary.index.to_series().map(institutions).apply(
+    article_summary["Institutions_Extracted"] = article_summary.index.to_series().map(publication_institutions).apply(
+        lambda value: list(value) if isinstance(value, list) else []
+    )
+    article_summary["Institutions_Network_Eligible"] = article_summary.index.to_series().map(network_institutions).apply(
         lambda value: value if isinstance(value, list) else []
     )
     article_summary["Country_Count"] = article_summary["Countries_Extracted"].apply(len)
@@ -467,13 +753,21 @@ def resolve_entities(data: pd.DataFrame, alias_json_file=None) -> dict:
     article_summary["Country_Classification"] = article_summary["Country_Count"].map(
         lambda count: "MCP" if count > 1 else ("SCP" if count == 1 else "Unknown")
     )
+    institution_frequencies = (
+        exploded["Institutions_Credited"].explode().value_counts()
+        .rename_axis("Institution").reset_index(name="Affiliations")
+    )
     summary = pd.DataFrame([
         ("Input articles", len(data)),
         ("Articles with affiliation metadata", int(data["Affiliations"].notna().sum())),
         ("Exploded affiliation rows", len(exploded)),
         ("Affiliations with an extracted institution", int(exploded["Institution_Extracted"].notna().sum())),
+        ("Affiliations without an extracted institution", int(unresolved_institutions["Occurrences"].sum())),
+        ("Affiliations with multiple known institutions", sum(joint_counts.values())),
+        ("Affiliations with additional reviewed credit",
+         int(exploded["Affiliations_Cleaned"].isin(credited_addresses).sum())),
         ("Affiliations with a standardized country", int(exploded["Country_Standardized"].notna().sum())),
-        ("Unique standardized institutions", exploded["Institution_Extracted"].nunique(dropna=True)),
+        ("Unique standardized institutions", len(institution_frequencies)),
         ("Unique standardized countries", exploded["Country_Standardized"].nunique(dropna=True)),
         ("International articles", int((article_summary["Collaboration_Type"] == "International").sum())),
         ("National articles", int((article_summary["Collaboration_Type"] == "National").sum())),
@@ -482,15 +776,22 @@ def resolve_entities(data: pd.DataFrame, alias_json_file=None) -> dict:
     return {
         "article_summary": article_summary, "affiliations": affiliation_table,
         "alias_info": alias_info,
+        "joint_affiliation_credits": credited_addresses,
         "audit": {
             "summary": summary,
             "abbreviations": _counter_table(stats.abbreviations, "Abbreviation expansion"),
             "aliases": _counter_table(stats.aliases, "Institution alias mapping"),
             "complex_patterns": _counter_table(stats.complex_patterns, "Complex pattern"),
             "unresolved_countries": _counter_table(stats.unresolved_countries, "Unresolved country fragment"),
-            "institution_frequencies": exploded["Institution_Extracted"].value_counts().rename_axis("Institution").reset_index(name="Affiliations"),
+            "unresolved_institutions": unresolved_institutions,
+            "multiple_named_institutions": multiple_named_institutions,
+            "institution_frequencies": institution_frequencies,
             "country_frequencies": exploded["Country_Standardized"].value_counts().rename_axis("Country").reset_index(name="Affiliations"),
         },
-        "warnings": (["Some affiliation country fragments could not be standardized; review the unresolved-country table."]
-                     if stats.unresolved_countries else []),
+        "warnings": (
+            (["Some affiliation country fragments could not be standardized; review the unresolved-country table."]
+             if stats.unresolved_countries else [])
+            + (["Some affiliations did not identify an institution."]
+               if not unresolved_institutions.empty else [])
+        ),
     }

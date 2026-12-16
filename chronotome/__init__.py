@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
-__version__ = "0.2.0"
+__version__ = "2.0.0"
 
-__all__ = ["DEFAULT_CONFIG", "resolve_config", "run_chronotome", "__version__"]
+__all__ = ["DEFAULT_CONFIG", "resolve_config", "run_chronotome", "__version__",
+           "run_ingestion", "inspect_imports", "review_imports", "mapping_template", "read_mapping_template",
+           "open_project"]
 
 
 def __getattr__(name: str):
     """Load the optional programmatic workflow API only when it is requested."""
-    if name in {"DEFAULT_CONFIG", "resolve_config", "run_chronotome"}:
-        from chronotome_core import DEFAULT_CONFIG, resolve_config, run_chronotome
-
-        return {
-            "DEFAULT_CONFIG": DEFAULT_CONFIG,
-            "resolve_config": resolve_config,
-            "run_chronotome": run_chronotome,
-        }[name]
+    if name in __all__:
+        import chronotome_core
+        return getattr(chronotome_core, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

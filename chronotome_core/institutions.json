@@ -6,6 +6,7 @@
       "Aalto University"
    ],
    "Aarhus University": [
+      "Aarhus Universitet",
       "Aarhus University"
    ],
    "Aberystwyth University": [
@@ -30,6 +31,7 @@
       "The Adler Planetarium"
    ],
    "Admatis": [
+      "Admatis Ltd",
       "Admatis"
    ],
    "Adolfo Ibáñez University": [
@@ -56,6 +58,7 @@
       "Al Balqa Applied University"
    ],
    "Albanova University Center": [
+      "AlbaNova Universitetscentrum",
       "Albanova University Center"
    ],
    "Alexandria University": [
@@ -68,6 +71,7 @@
       "Altai State University"
    ],
    "American Museum of Natural History": [
+      "Amer Museum Natural History",
       "american museum natural history"
    ],
    "ARC Centre of Excellence": [
@@ -88,7 +92,8 @@
       "Provincial Autonoma Trento"
    ],
    "Autonomous University of Barcelona": [
-      "University Autonoma Barcelona"
+      "University Autonoma Barcelona",
+      "Universitat Autonoma de Barcelona"
    ],
    "Autonomous University of Madrid": [
       "universidad autonoma de madrid",
@@ -181,6 +186,7 @@
       "Birmingham City University"
    ],
    "Bishops University": [
+      "Bishop's Universite",
       "Bishops University"
    ],
    "BLUE Marble Space Institute of Science": [
@@ -239,6 +245,7 @@
       "China Acad Engn Phys"
    ],
    "Centro Astronómico Hispano en Andalucía (CAHA)": [
+      "Center Astron Hispano Andalucia CAHA",
       "Centro Astronomico Hispano Aleman De Calar ALTO",
       "Centro Astrononomico Hispano En Andalucia",
       "Ctr Astron Hispano Andalucia Observ Calar Alto",
@@ -316,7 +323,8 @@
       "Center Astrofis & Tecnol Afines CATA",
       "Ctr Astrofis & Tecnol Afines CATA",
       "Center Astrofisica & Tecnologia Afines CATA",
-      "CATA"
+      "CATA",
+      "Ctr Excelencia Astrofis & Tecnol Afines CATA"
    ],
    "Catholic University of America": [
       "catholic university amer",
@@ -326,7 +334,8 @@
       "Catholic University Of Daegu"
    ],
    "Catholic University of the Most Holy Conception": [
-      "University Catolica Santisima Concepcion"
+      "University Catolica Santisima Concepcion",
+      "Universidad Catolica de la Santisima Concepcion"
    ],
    "Catholic University of the North (Chile)": [
       "University Catolica Norte"
@@ -337,6 +346,7 @@
       "CBPF"
    ],
    "French Alternative Energies and Atomic Energy Commission (CEA)": [
+      "Commissariat a l'Energie Atomique et aux Energies Alternatives",
       "AIM",
       "Ce Saclay",
       "Cea/Dsm/Dapnia/Service D'Astrophysique",
@@ -379,7 +389,8 @@
    "European Organization for Nuclear Research (CERN)": [
       "European ORG NUCL Research CERN",
       "European Org Nucl Res CERN",
-      "CERN"
+      "CERN",
+      "Organisation Europeenne pour la Recherche Nucleaire"
    ],
    "Centre d'Etude Spatiale des Rayonnements (CESR)": [
       "Centre D'Etude Spatiale Des Rayonnements",
@@ -544,12 +555,15 @@
       "Universite De LYON I",
       "Universite LYON 1",
       "Universite LYON I",
-      "University Claude Bernard LYON 1"
+      "University Claude Bernard LYON 1",
+      "Universite Claude Bernard Lyon 1"
    ],
    "Clemson University": [
       "Clemson University"
    ],
    "National Centre for Space Studies (CNES)": [
+      "CNES Centre National d'Etudes Spatiales",
+      "CNES Center Spatial Toulouse",
       "cnes",
       "cnes flight dynamics department",
       "Center National ETUD Spatiales",
@@ -574,6 +588,7 @@
       "Istituto Fisica Applicata Nello Carrara IFAC CNR"
    ],
    "French National Centre for Scientific Research (CNRS)": [
+      "CNRS Centre National de la Recherche Scientifique",
       "Research Institute In Astrophysics And Planetology",
       "cnrs fre k25910 plasmas",
       "cnrs/institut de recherche en astrophysique et planetologie",
@@ -635,6 +650,7 @@
       "Comsats University Islamabad"
    ],
    "National Scientific and Technical Research Council (CONICET)": [
+      "Consejo Nacional de Investigaciones Cientificas y Tecnicas",
       "Consejo Nacional Invest Cient & TECN"
    ],
    "Constellation Energy": [
@@ -673,6 +689,7 @@
       "The Graduate School And University Center"
    ],
    "Czech Academy of Sciences": [
+      "Academy of Sciences of the Czech Republic v.v.i",
       "czech academy of science",
       "czech academy science",
       "Academy of Sciences of the Czech Republic"
@@ -730,7 +747,8 @@
       "elte eotvos lorand university",
       "eotvos lorand university",
       "ELTE Gothard Astrophys Observatory",
-      "University Of Budapest"
+      "University Of Budapest",
+      "Eotvos Lorand Tudomanyegyetem"
    ],
    "Embry-Riddle Aeronautical University (ERAU)": [
       "Embry Riddle Aeronaut University",
@@ -764,7 +782,10 @@
       "ESA-ESAC Campus",
       "ESAC Campus Camino BAJO Castillo S-N",
       "Estec European Space Agency",
-      "NOW Telespazio Uk Sl European Space Agency ESA"
+      "NOW Telespazio Uk Sl European Space Agency ESA",
+      "European Space Agency - ESA",
+      "ESTEC - European Space Research and Technology Centre",
+      "European Space Research and Technology Centre/ESA"
    ],
    "Swiss Federal Institute of Technology Zurich (ETH Zurich)": [
       "eth zurich",
@@ -788,7 +809,9 @@
       "european southern observatory eso",
       "ESO",
       "European So Observatory",
-      "European So Observ"
+      "European So Observ",
+      "European Southern Observatory Santiago",
+      "ESO European Southern Observ"
    ],
    "European Union Agency for the Space Programme (EUSPA)": [
       "EU Space",
@@ -826,7 +849,8 @@
    "Federal University of Minas Gerais": [
       "ufmg",
       "Universidade Federal de Minas Gerais",
-      "UFMG"
+      "UFMG",
+      "Univ Fed Minas Gerais"
    ],
    "Federal University of Recôncavo da Bahia": [
       "University Federal Reconcavo Bahia UFRB"
@@ -841,7 +865,8 @@
       "Universidade Federal Do RIO Grande"
    ],
    "Federal University of Rio Grande do Norte": [
-      "University Federal RIO Grande Do Norte"
+      "University Federal RIO Grande Do Norte",
+      "Universidade Federal do Rio Grande do Norte"
    ],
    "Federal University of Rio Grande do Sul": [
       "University Federal RIO Grande Do SUL"
@@ -866,7 +891,8 @@
    ],
    "Fermilab": [
       "Fermilab Center For Particle Astrophysics",
-      "Fermi National Accelerator Laboratory"
+      "Fermi National Accelerator Laboratory",
+      "Fermilab Natl Accelerator Lab"
    ],
    "Finnish Meteorological Institute": [
       "finnish meteorol institute",
@@ -937,7 +963,9 @@
    ],
    "Fundación Galileo Galilei - INAF": [
       "FDN Galileo Galilei INAF",
-      "Fdn Galileo Galilei INAF"
+      "Fdn Galileo Galilei INAF",
+      "Fundacion Galileo Galilei",
+      "INAF Fdn Galileo Galilei"
    ],
    "Fundación Jocotoco": [
       "FDN Jocotoco",
@@ -1018,7 +1046,10 @@
       "goethe-universitat frankfurt"
    ],
    "Graduate University for Advanced Studies (SOKENDAI)": [
-      "Sokendai"
+      "Sokendai",
+      "Grad Univ Adv Studies",
+      "Grad Univ Adv Studies SOKENDAI",
+      "The Graduate University for Advanced Studies"
    ],
    "Gran Telescopio Canarias (GRANTECAN)": [
       "GRANTECAN",
@@ -1105,7 +1136,8 @@
       "Geophys Survey TEAM Hebei Provincial COAL Geology BUR"
    ],
    "Heidelberg Institute for Theoretical Studies": [
-      "Heidelberger Institut Fur Theoretische Studies"
+      "Heidelberger Institut Fur Theoretische Studies",
+      "Heidelberger Inst Theoret Studien"
    ],
    "Heidelberg University": [
       "Heidelberg University",
@@ -1153,7 +1185,8 @@
       "Hokkaido University"
    ],
    "Homi Bhabha National Institute (HBNI)": [
-      "HOMI Bhabha National Institute"
+      "HOMI Bhabha National Institute",
+      "HBNI"
    ],
    "Horten Videregående Skole": [
       "Horten Videregaende Skole"
@@ -1202,7 +1235,8 @@
       "Hunan University"
    ],
    "Hungarian Academy of Sciences (MTA)": [
-      "Hungarian Academy Of Sciences"
+      "Hungarian Academy Of Sciences",
+      "Magyar Tudomanyos Akademia"
    ],
    "International Atomic Energy Agency (IAEA)": [
       "International Atomic Energy Agency"
@@ -1283,7 +1317,8 @@
       "INCT Euniverso"
    ],
    "Indian Institute of Astrophysics": [
-      "Indian Institute Of Astrophysics"
+      "Indian Institute Of Astrophysics",
+      "Indian Inst Astrophys"
    ],
    "Indian Institute of Science Education and Research Kolkata": [
       "Indian Institute Science Education & Research Kolkata"
@@ -1296,7 +1331,8 @@
       "IIT Hyderabad"
    ],
    "Indian Institute of Technology Madras": [
-      "Indian Institute Technology Madras"
+      "Indian Institute Technology Madras",
+      "IIT Madras"
    ],
    "Indian Space Research Organisation (ISRO)": [
       "Indian Space Research ORG",
@@ -1327,7 +1363,8 @@
       "Istituto Nazionale Fisica NUCL",
       "Istituto Nazionale Fisica Nucleare",
       "National Institute For Nuclear Physics",
-      "Sezione PISA"
+      "Sezione PISA",
+      "Istituto Nazionale di Fisica Nucleare"
    ],
    "Ingeniars SRL": [
       "Ingeniars SRL"
@@ -1345,7 +1382,8 @@
       "Institut De Ciencies De L'Espai (ICE"
    ],
    "Institut de Physique du Globe de Paris (IPGP)": [
-      "Institut De Physique Du Globe De Paris"
+      "Institut De Physique Du Globe De Paris",
+      "Inst Phys Globe Paris"
    ],
    "Institut Polytechnique de Paris": [
       "Institute Polytechnic Paris"
@@ -1356,7 +1394,8 @@
       "IUF"
    ],
    "Institute for Advanced Study": [
-      "Institute For Advanced Study"
+      "Institute For Advanced Study",
+      "Inst Adv Study"
    ],
    "Institute for Research in Fundamental Sciences (IPM)": [
       "Institute Research Fundamental Science IPM"
@@ -1365,7 +1404,10 @@
       "institute estudis espacials catalunya ieec",
       "ieec",
       "institut d'estudis espacials de catalunya",
-      "Institut D Estudis Espacials De Catalunya"
+      "Institut D Estudis Espacials De Catalunya",
+      "Instituto de Estudios Espaciales de Cataluna",
+      "Inst dEstudis Espacials Catalunya IEEC",
+      "Inst Estudis Espacials Catalunya"
    ],
    "Instituto de Astrofísica de Canarias": [
       "institute astrofis canarias iac",
@@ -1373,7 +1415,8 @@
       "instituto de astrofisica de canarias",
       "iac",
       "Institute Astrofisica Canarias IAC",
-      "Institute Astrofisica Canarias"
+      "Institute Astrofisica Canarias",
+      "Instituto Astrofisico de Canarias"
    ],
    "Instituto de Astrofísica de La Plata (IALP)": [
       "Instituto De Astrofisica De La Plata"
@@ -1399,7 +1442,13 @@
       "Aeronaut Institute Technology ITA"
    ],
    "National Institute for Aerospace Technology (INTA)": [
-      "Instituto De Tecnica Aeroespacial"
+      "INTA",
+      "National Institute for Aerospace Technology",
+      "National Institute of Aerospace Technology",
+      "Instituto De Tecnica Aeroespacial",
+      "Instituto Nacional de Técnica Aeroespacial",
+      "Instituto Nacional de Técnica Aeroespacial Esteban Terradas",
+      "Instituto Nacional de Técnica Aeroespacial «Esteban Terradas»"
    ],
    "Intel": [
       "Intel LABS"
@@ -1440,7 +1489,10 @@
       "ITAM"
    ],
    "Inter-University Centre for Astronomy and Astrophysics (IUCAA)": [
-      "Inter-University Centre For Astronomy And Astrophysics"
+      "Inter-University Centre For Astronomy And Astrophysics",
+      "Inter-University Centre for Astronomy and Astrophysics India",
+      "Interuniv Ctr Astron & Astrophys",
+      "Interuniv Ctr Astron & Astrophys IUCAA"
    ],
    "Iwate University": [
       "Iwate University"
@@ -1515,7 +1567,8 @@
       "johns hopkins university applied physics laboratory",
       "Johns Hopkins University",
       "Johns Hopkins University Department Of Physics And Astronomy",
-      "OHNS Hopkins University"
+      "OHNS Hopkins University",
+      "JHU Appl Phys Lab"
    ],
    "Joint ALMA Observatory": [
       "Joint ALMA Observatory",
@@ -1560,7 +1613,8 @@
    ],
    "King Abdullah University of Science and Technology (KAUST)": [
       "KING Abdullah University Science & Technology",
-      "KING Abdullah University Science & Technology Kaust"
+      "KING Abdullah University Science & Technology Kaust",
+      "King Abdullah University of Science and Technology"
    ],
    "Kazan Federal University": [
       "Kazan Federal University"
@@ -1582,12 +1636,14 @@
       "KFKI Research.Institute.Particle/Nuclear PHYS"
    ],
    "Khalifa University": [
-      "Khalifa University Science & Technology"
+      "Khalifa University Science & Technology",
+      "Khalifa University of Science and Technology"
    ],
    "Khazar University": [
       "Khazar University"
    ],
    "Kiel University": [
+      "Christian-Albrechts-Universitat zu Kiel",
       "Christian Albrechts University KIEL",
       "Christian Albrechts Univ Kiel",
       "Universitat KIEL",
@@ -1626,7 +1682,8 @@
       "ku leuven",
       "catholic university leuven",
       "Centre For Mathematical Plasma Astrophysics",
-      "Instituut VOOR Sterrenkunde"
+      "Instituut VOOR Sterrenkunde",
+      "Katholieke Univ Leuven"
    ],
    "Kuwait Institute for Scientific Research": [
       "Kuwait Institute Science Research"
@@ -1674,7 +1731,9 @@
    ],
    "Las Cumbres Observatory": [
       "LAS Cumbres Observatory",
-      "LAS Cumbres Observatory Lcogt"
+      "LAS Cumbres Observatory Lcogt",
+      "Las Cumbres Observatory Global Telescope Network",
+      "LCOGT"
    ],
    "Lawrence Livermore National Laboratory": [
       "Lawrence Livermore National Laboratory"
@@ -1751,7 +1810,8 @@
       "ludwig maximilian university lmu of munich",
       "ludwig maximilians university munchen",
       "ludwig maximilians university of munich",
-      "Universitatssternwarte Munchen"
+      "Universitatssternwarte Munchen",
+      "Ludwig-Maximilians-Universitat Munchen"
    ],
    "Lunar and Planetary Institute": [
       "Lunar And Planetary Institute",
@@ -1788,7 +1848,8 @@
       "Maiaspace"
    ],
    "Main Astronomical Observatory of the National Academy of Sciences of Ukraine": [
-      "Main Astronomical Observatory Of The National Academy Of Sciences Of Ukraine"
+      "Main Astronomical Observatory Of The National Academy Of Sciences Of Ukraine",
+      "Main Astronomical Observatory Nasu"
    ],
    "Maine Mineral and Gem Museum": [
       "Maine Mineral And GEM Museum"
@@ -1803,7 +1864,8 @@
       "Margo Astron Observatory"
    ],
    "Maria Curie-Skłodowska University": [
-      "University Of Maria Curie-Skaa A"
+      "University Of Maria Curie-Skaa A",
+      "Univ Maria Curie Sklodowska"
    ],
    "Marine Works Japan": [
       "Marine Works Japan LTD"
@@ -1830,7 +1892,8 @@
       "Maynooth University"
    ],
    "McGill University": [
-      "Mcgill University"
+      "Mcgill University",
+      "Universite McGill"
    ],
    "McMaster University": [
       "Mcmaster University"
@@ -1871,7 +1934,8 @@
    ],
    "Millennium Institute of Astrophysics": [
       "Millennium Institute Astrophys",
-      "Millennium Institute Astrophys MAS"
+      "Millennium Institute Astrophys MAS",
+      "Instituto Milenio de Astrofisica"
    ],
    "Milvus Group": [
       "Milvus GRP"
@@ -1938,10 +2002,12 @@
       "nanjing university aeronaut & astronaut"
    ],
    "Nanjing University of Information Science and Technology": [
-      "nanjing university informat science & technology"
+      "nanjing university informat science & technology",
+      "Nanjing University of Information Science & Technology"
    ],
    "Nanjing University of Posts and Telecommunications": [
-      "nanjing university posts & telecommun"
+      "nanjing university posts & telecommun",
+      "Nanjing University of Post and TeleCommunications"
    ],
    "Nankai University": [
       "Nankai University"
@@ -1987,7 +2053,9 @@
       "nasa/space flight center",
       "nasas ames research center",
       "JET PROP Laboratory",
-      "Jet Propulsion Laboratory"
+      "Jet Propulsion Laboratory",
+      "Mary W Jackson NASA Headquarters",
+      "National Aeronautics and Space Administration"
    ],
    "National Academy of Sciences of the Republic of Armenia": [
       "NAS Ra"
@@ -2011,7 +2079,8 @@
       "Natlastronoobservatory Of Japan",
       "Mitaka",
       "Osawa 2-21-1 Mitaka",
-      "The National Astronomical Observatory Of Japan"
+      "The National Astronomical Observatory Of Japan",
+      "Natl Astron Observ Japan NAOJ"
    ],
    "National Atmospheric Research Laboratory": [
       "National Atmospher Research Laboratory"
@@ -2187,7 +2256,8 @@
       "New Mexico Institute Ministry & Technology"
    ],
    "New York University (NYU)": [
-      "New YORK University"
+      "New YORK University",
+      "NYU"
    ],
    "Newcastle University": [
       "Newcastle University",
@@ -2201,7 +2271,8 @@
       "Nicolaus Copernicus University Torun"
    ],
    "Niels Bohr Institute": [
-      "Niels BOHR International Academy"
+      "Niels BOHR International Academy",
+      "Niels Bohr Institutet"
    ],
    "Niigata University": [
       "Niigata University"
@@ -2282,7 +2353,9 @@
       "NSF Noirlab",
       "NSF’S Noirlab",
       "NSFS National OPT Infrared Astron Research Laboratory",
-      "NSFS Noirlab"
+      "NSFS Noirlab",
+      "NOIRLab",
+      "NSF National Optical-Infrared Astronomy Research Laboratory"
    ],
    "Nuclear Power Operations Research Institute": [
       "NUCL Power Operations Research Institute"
@@ -2299,7 +2372,9 @@
    "Observatoire de la Côte d'Azur": [
       "Observatoire De La COTE D'Azur",
       "Observatoire De NICE",
-      "University Of NICE"
+      "University Of NICE",
+      "Observ Cote Azur",
+      "Observatoire de la Cte d’Azur"
    ],
    "Observatório Nacional (Brazil)": [
       "Observatorio Nacional",
@@ -2326,7 +2401,8 @@
       "OLV Ziekenhuis Aalst"
    ],
    "ONERA": [
-      "OFF National ETUD & RECH Aerospace"
+      "OFF National ETUD & RECH Aerospace",
+      "ONERA Office National d'Etudes et Recherches Aerospatiales"
    ],
    "Open University": [
       "OPEN University",
@@ -2339,7 +2415,8 @@
       "Osaka Sangyo University"
    ],
    "Osaka University": [
-      "Osaka University"
+      "Osaka University",
+      "The University of Osaka"
    ],
    "Oxford University": [
       "Oxford University"
@@ -2359,7 +2436,9 @@
    "Paris Observatory": [
       "Observatoire De Meudon-Paris",
       "Observatoire De Paris",
-      "Observatoire De Paris-Meudon"
+      "Observatoire De Paris-Meudon",
+      "Observ Paris",
+      "L'Observatoire de Paris"
    ],
    "Paris-East Créteil University (UPEC)": [
       "University Paris EST Creteil"
@@ -2394,6 +2473,8 @@
       "Pennsylvania State University",
       "The Pennsylvania State University",
       "PENN State",
+      "Penn State Astrobiol Res Ctr",
+      "Ctr Exoplanets & Habitable Worlds",
       "PSU"
    ],
    "Peoples' Friendship University of Russia (RUDN)": [
@@ -2450,7 +2531,8 @@
       "Institute Politecnico Tomar"
    ],
    "Polytechnic University of Catalonia (UPC)": [
-      "UPC"
+      "UPC",
+      "Universitat Politecnica de Catalunya"
    ],
    "Polytechnic University of Valencia": [
       "Universidad Politecnica De Valencia"
@@ -2501,10 +2583,13 @@
    ],
    "Queen Mary University of London": [
       "Queen MARY And Westfield College",
-      "Queen MARY University London"
+      "Queen MARY University London",
+      "Queen Mary Univ"
    ],
    "Queen's University (Canada)": [
-      "Queen'S University"
+      "Queen'S University",
+      "Queens Univ",
+      "Queen’s University"
    ],
    "Queen's University Belfast": [
       "Queen'S University Belfast",
@@ -2513,7 +2598,8 @@
    "Radboud University": [
       "Radboud Universiteit Nijmegen",
       "Radboud University",
-      "Radboud University Nijmegen"
+      "Radboud University Nijmegen",
+      "Radboud Universiteit"
    ],
    "Ramon Llull University": [
       "University Ramon Llull"
@@ -2631,7 +2717,9 @@
       "SAO Paulo State University UNESP",
       "UNESP - Univestadual Paulista",
       "Universidade Estadual Paulista",
-      "University Estadual Paulista UNESP"
+      "University Estadual Paulista UNESP",
+      "Univ Estadual Paulista",
+      "Universidade Estadual Paulista \"Julio de Mesquita Filho\""
    ],
    "Sapienza University of Rome": [
       "Sapienza University Of ROME",
@@ -2749,7 +2837,9 @@
    ],
    "SISSA": [
       "Sissa-ISAS",
-      "Sissa/Intlschfor Advstudies"
+      "Sissa/Intlschfor Advstudies",
+      "Scuola Int Super Studi Avanzati SISSA",
+      "Scuola Internazionale Superiore di Studi Avanzati"
    ],
    "SKA Observatory": [
       "SKA Observatory"
@@ -2804,6 +2894,7 @@
    "Southwest Jiaotong University": [
       "Southwest Jiaotong University"
    ],
+   "Southwest Regional Air Traffic Management Bureau": [],
    "Southwest Research Institute (SwRI)": [
       "Southwest Research Institute"
    ],
@@ -2858,10 +2949,12 @@
    ],
    "Stockholm University": [
       "Stockholm Resilience Center",
-      "Stockholm University"
+      "Stockholm University",
+      "Stockholms universitet"
    ],
    "Stony Brook University": [
-      "Stony Brook University"
+      "Stony Brook University",
+      "SUNY Stony Brook"
    ],
    "Suleyman Demirel University": [
       "Suleyman Demirel University"
@@ -2924,7 +3017,8 @@
    ],
    "Tata Institute of Fundamental Research (TIFR)": [
       "TATA Institute Fundamental Research",
-      "TATA Institute Of Fundamental Research"
+      "TATA Institute Of Fundamental Research",
+      "Tata Inst Fundamental Res TIFR"
    ],
    "Tatra National Park": [
       "Tatra National Pk"
@@ -2935,11 +3029,13 @@
    ],
    "Technical University of Munich (TUM)": [
       "Technical University Of Munich",
-      "Technology University Munich"
+      "Technology University Munich",
+      "Technische Universitat Munchen"
    ],
    "Technion – Israel Institute of Technology": [
       "Technion Israel Institute Technology",
-      "Technion-Israel Institute Of Technology"
+      "Technion-Israel Institute Of Technology",
+      "Technion - Israel Institute of Technology"
    ],
    "Technische Universität Berlin": [
       "Tech Univ Berlin",
@@ -2988,7 +3084,9 @@
       "Thought FOOD FDN"
    ],
    "Thuringer Landessternwarte Tautenburg": [
-      "Thuringer Landessternwarte Tautenburg"
+      "Thuringer Landessternwarte Tautenburg",
+      "Thueringer Landessternwarte Tautenburg",
+      "Thuringer Landessternwarte"
    ],
    "Tianfu Yongxing Laboratory": [
       "Tianfu Yongxing Laboratory"
@@ -3051,7 +3149,8 @@
    "Graz University of Technology (TU Graz)": [
       "Graz University of Technology",
       "GRAZ University Technology",
-      "TU Graz"
+      "TU Graz",
+      "Technische Universitat Graz"
    ],
    "Vienna University of Technology (TU Wien)": [
       "Vienna University Technology",
@@ -3116,7 +3215,8 @@
       "Us Naval Academy"
    ],
    "United States Naval Observatory": [
-      "Us Naval Observatory"
+      "Us Naval Observatory",
+      "U.SNaval Observatory"
    ],
    "Universidad de los Andes (Colombia)": [
       "Universidad De Los Andes",
@@ -3176,7 +3276,8 @@
    ],
    "University of A Coruña": [
       "University A Coruna",
-      "University Coruna UDC"
+      "University Coruna UDC",
+      "Universidade da Coruna"
    ],
    "University of Aizu": [
       "The University Of AIZU"
@@ -3243,6 +3344,7 @@
       "University Birmingham"
    ],
    "University of Bologna": [
+      "Alma Mater Studiorum Universita di Bologna",
       "ALMA Mater Studiorum University Bologna",
       "University of Bologna"
    ],
@@ -3258,7 +3360,8 @@
    ],
    "University of Bourgogne Franche-Comté": [
       "Univbourgogne Franche-Comte",
-      "Universite De Franche-Comte"
+      "Universite De Franche-Comte",
+      "Univ Bourgogne Franche Comte"
    ],
    "University of Bremen": [
       "University Bremen"
@@ -3277,7 +3380,8 @@
    ],
    "University of Buenos Aires": [
       "University Buenos Aires",
-      "University Buenos Aires UBA"
+      "University Buenos Aires UBA",
+      "Universidad de Buenos Aires"
    ],
    "University of Cádiz": [
       "University Cadiz"
@@ -3377,7 +3481,8 @@
    ],
    "University of Copenhagen": [
       "University Copenhagen",
-      "University Of Copenhagen"
+      "University Of Copenhagen",
+      "Københavns Universitet"
    ],
    "University of Crete": [
       "University Of Crete"
@@ -3468,7 +3573,8 @@
    ],
    "University of Hamburg": [
       "Hamburger Sternwarte",
-      "University Hamburg"
+      "University Hamburg",
+      "Universitat Hamburg"
    ],
    "University of Hawaii": [
       "University Hawaii",
@@ -3479,7 +3585,8 @@
    ],
    "University of Helsinki": [
       "University Helsinki",
-      "University Of Helsinki"
+      "University Of Helsinki",
+      "Helsingin Yliopisto"
    ],
    "University of Hertfordshire": [
       "University Hertfordshire",
@@ -3587,7 +3694,8 @@
       "University Of Liverpool"
    ],
    "University of Ljubljana": [
-      "University Ljubljana"
+      "University Ljubljana",
+      "Univerza v Ljubljani"
    ],
    "University of London": [
       "University Of London"
@@ -3608,7 +3716,8 @@
       "University Malaga"
    ],
    "University of Malta": [
-      "University Malta"
+      "University Malta",
+      "L-Universita ta' Malta"
    ],
    "University of Manchester": [
       "The University Of Manchester",
@@ -3655,7 +3764,8 @@
       "University Of Missouri-Stlouis"
    ],
    "University of Montpellier": [
-      "Universite Montpellier Ii"
+      "Universite Montpellier Ii",
+      "Universite de Montpellier"
    ],
    "University of Montreal": [
       "Universite De Montreal",
@@ -3671,7 +3781,8 @@
       "Universita Di Napoli Federico Ii",
       "University Naples Federico Ii",
       "University Napoli Feder Ii",
-      "University Napoli Federico Ii"
+      "University Napoli Federico Ii",
+      "Universita degli Studi di Napoli Federico II"
    ],
    "University of Natural Resources and Life Sciences, Vienna (BOKU)": [
       "University Natural Resources & LIFE Science"
@@ -3694,7 +3805,8 @@
       "University Of New Mexico"
    ],
    "University of North Carolina at Chapel Hill": [
-      "University North Carolina"
+      "University North Carolina",
+      "Univ North Carolina Chapel Hill"
    ],
    "University of Notre Dame": [
       "University Notre DAME",
@@ -3728,7 +3840,8 @@
    ],
    "University of Oviedo": [
       "University Institute Space Science & Technology Asturias Ictea",
-      "University Oviedo"
+      "University Oviedo",
+      "Universidad de Oviedo"
    ],
    "University of Oxford": [
       "University Of Oxford",
@@ -3747,7 +3860,6 @@
    ],
    "University of Pennsylvania": [
       "University Of Pennsylvania",
-      "University Pk",
       "University PENN"
    ],
    "University of Perugia": [
@@ -3791,7 +3903,8 @@
       "Universita Degli Studi Di ROMA “TOR Vergata”",
       "University Of ROME TOR Vergata",
       "University ROMA TOR Vergata",
-      "University TOR Vergata"
+      "University TOR Vergata",
+      "Universita degli Studi di Roma \"Tor Vergata\""
    ],
    "University of Rzeszów": [
       "University Rzeszow"
@@ -3801,7 +3914,8 @@
    ],
    "University of Salerno": [
       "Universita Di Salerno",
-      "University Salerno"
+      "University Salerno",
+      "Universita degli Studi di Salerno"
    ],
    "University of San Andrés": [
       "University San Andres"
@@ -3874,7 +3988,8 @@
    ],
    "University of Tartu": [
       "University Of Tartu",
-      "University Tartu"
+      "University Tartu",
+      "Tartu Ulikool"
    ],
    "University of Tasmania": [
       "University Tasmania"
@@ -3905,7 +4020,8 @@
    "University of the Balearic Islands": [
       "universitat de les illes balears",
       "uib",
-      "University of the Balearic Islands"
+      "University of the Balearic Islands",
+      "Univ Illes Balears"
    ],
    "University of the Basque Country (UPV/EHU)": [
       "University PAIS Vasco UPV EHU"
@@ -3948,7 +4064,8 @@
    ],
    "University of Trieste": [
       "Trieste University",
-      "University Trieste"
+      "University Trieste",
+      "Universita degli Studi di Trieste"
    ],
    "University of Tripoli": [
       "University Tripoli"
@@ -3963,7 +4080,8 @@
       "University Turin"
    ],
    "University of Turku": [
-      "University Turku"
+      "University Turku",
+      "Turun yliopisto"
    ],
    "University of Tuscia": [
       "University Tuscia"
@@ -3997,7 +4115,8 @@
    ],
    "University of Vienna": [
       "University Of Vienna",
-      "University Vienna"
+      "University Vienna",
+      "Universitat Wien"
    ],
    "University of Virginia": [
       "University Of Virginia",
@@ -4051,7 +4170,8 @@
       "University Zululand"
    ],
    "University of Zurich": [
-      "University Of Zurich"
+      "University Of Zurich",
+      "Universitat Zurich"
    ],
    "National University of San Martín (UNSAM)": [
       "ECYT Unsam",
@@ -4059,10 +4179,12 @@
    ],
    "UNSW Sydney": [
       "University Of NSW",
-      "UNSW Sydney"
+      "UNSW Sydney",
+      "Univ New South Wales"
    ],
    "Uppsala University": [
-      "Uppsala University"
+      "Uppsala University",
+      "Uppsala Universitet"
    ],
    "Ural Federal University": [
       "URAL Federal University"
@@ -4123,6 +4245,11 @@
    "Vienna University of Economics and Business": [
       "Vienna University Economics & Business"
    ],
+   "Villa 39 Observatory": [
+      "Villa 39 Observ",
+      "Villa’39 Observatory",
+      "Villa'39 Observatory"
+   ],
    "Villanova University": [
       "Villanova University"
    ],
@@ -4170,13 +4297,15 @@
       "Weill Cornell Rockefeller Sloan Kettering Triinst"
    ],
    "Weizmann Institute of Science": [
-      "Weizmann Institute Science"
+      "Weizmann Institute Science",
+      "Weizmann Institute of Science Israel"
    ],
    "Wellesley College": [
       "Wellesley College"
    ],
    "Wesleyan University": [
-      "Wesleyan University"
+      "Wesleyan University",
+      "Wesleyan University Middletown"
    ],
    "West Brook High School": [
       "West Brook High School"
@@ -4230,5 +4359,313 @@
    ],
    "Zurich University of Applied Sciences (ZHAW)": [
       "Zurich University Of Applied Sciences"
+   ],
+   "Abdul Wali Khan University Mardan": [],
+   "American Association of Variable Star Observers": [
+      "Amer Association Variable Star Observers"
+   ],
+   "Amrita Vishwa Vidyapeetham University": [],
+   "Argonne National Laboratory": [],
+   "Ariel University": [],
+   "Arizona State University": [
+      "Arizona State University Tempe"
+   ],
+   "Association of Universities for Research in Astronomy": [
+      "Association University Research Astron"
+   ],
+   "Astronomical Instrumentation Consortium": [
+      "Astron Instrumentat Consortium"
+   ],
+   "Austin College": [],
+   "Australian National University": [],
+   "BMW Group": [
+      "BMW Grp",
+      "Bavarian Motor Works Group"
+   ],
+   "Beijing University of Posts and Telecommunications": [
+      "Beijing University Posts & Telecommun"
+   ],
+   "Broad Institute": [],
+   "Budapest University of Technology and Economics": [],
+   "Cadi Ayyad University": [],
+   "Campo Catino Astronomical Observatory": [
+      "Campo Catino Astron Observatory"
+   ],
+   "Carleton College": [],
+   "Cerro Tololo Inter-American Observatory": [
+      "Cerro Tololo Interamer Observatory",
+      "Cerro Tololo Inter American Observatory"
+   ],
+   "Chandigarh University": [],
+   "Changzhou University": [],
+   "Chengdu University of Information Technology": [],
+   "Chungbuk National University": [],
+   "Civil Aviation Flight University of China": [],
+   "Commonwealth Scientific and Industrial Research Organisation (CSIRO)": [
+      "CSIRO",
+      "Commonwealth Scientific and Industrial Research Organisation"
+   ],
+   "Institut de Planétologie et d’Astrophysique de Grenoble (IPAG)": [
+      "Institut de Planetologie et d’Astrophysique de Grenoble",
+      "Inst Planetol & Astrophys Grenoble"
+   ],
+   "Institut d’Astrophysique de Paris": [
+      "Inst Astrophys Paris"
+   ],
+   "Institut für Weltraumforschung": [
+      "Institut fur Weltraumforschung"
+   ],
+   "École polytechnique fédérale de Lausanne (EPFL)": [
+      "Ecole Polytechnique Federale de Lausanne",
+      "Ecole Polytech Fed Lausanne EPFL"
+   ],
+   "Institute for Fundamental Physics of the Universe (IFPU)": [
+      "IFPU - Institute for Fundamental Physics of the Universe",
+      "IFPU Inst Fundamental Phys Universe",
+      "Inst Fundamental Phys Universe"
+   ],
+   "Fisk University": [
+      "Fisk Univ"
+   ],
+   "Data Observatory Foundation": [
+      "Data Observ Fdn"
+   ],
+   "Inria": [
+      "INRIA Institut National de Recherche en Informatique et en Automatique",
+      "INRIA Rocquencourt",
+      "Inst Natl Rech Informat & Automat"
+   ],
+   "Institute of Science Tokyo": [],
+   "University of Tübingen": [
+      "Eberhard Karls Universitat Tubingen"
+   ],
+   "Curtin University": [
+      "Curtin Univ"
+   ],
+   "Dartmouth College": [
+      "Dartmouth Coll"
+   ],
+   "Czech Technical University in Prague": [],
+   "Harvey Mudd College": [
+      "Harvey Mudd Coll"
+   ],
+   "Indian Institute of Science": [
+      "Indian Inst Sci"
+   ],
+   "Indian Institute of Technology Indore": [
+      "Indian Inst Technol Indore"
+   ],
+   "Instituto Universitario de Ciencias y Tecnologías Espaciales de Asturias (ICTEA)": [
+      "Instituto Universitario de Ciencias y Tecnologias Espaciales de Asturias",
+      "Inst Univ Ciencias & Tecnol Espaciales Asturias IC"
+   ],
+   "Isaac Newton Group of Telescopes": [
+      "Isaac Newton Group",
+      "Isaac Newton Grp Telescopes"
+   ],
+   "Laboratório Nacional de Astrofísica (LNA)": [
+      "Laboratorio Nacional de Astrofisica",
+      "Lab Nacl Astrofis",
+      "Laboratorio Nacional de Astrofisica - MCTIC"
+   ],
+   "Kyung Hee University": [
+      "Kyung Hee Univ"
+   ],
+   "Canadian Institute for Theoretical Astrophysics": [
+      "L’Institut Canadien d’Astrophysique Theorique"
+   ],
+   "Laboratoire Univers et Particules de Montpellier": [],
+   "King Khalid University": [
+      "King Khalid Univ"
+   ],
+   "King's College London": [
+      "Kings Coll London"
+   ],
+   "Kavli Institute for the Physics and Mathematics of the Universe (Kavli IPMU)": [
+      "Kavli Inst Phys & Math Universe",
+      "Kavli Inst Phys & Math Universe IPMU"
+   ],
+   "Lick Observatory": [],
+   "Linköping University": [
+      "Linkopings Universitet"
+   ],
+   "Luleå University of Technology": [
+      "Lulea University of Technology"
+   ],
+   "Know-Center": [],
+   "Laboratoire d’Astrophysique de Bordeaux": [
+      "Laboratoire d'Astrophysique de Bordeaux"
+   ],
+   "Kunming University of Science and Technology": [],
+   "Nanjing Institute of Astronomical Optics and Technology": [
+      "Nanjing Institute of Astronomical Optics & Technology"
+   ],
+   "North Carolina State University": [
+      "NC State University",
+      "NC State Univ",
+      "North Carolina State Univ"
+   ],
+   "Nitte Meenakshi Institute of Technology": [],
+   "Noida Institute of Engineering and Technology": [
+      "Noida Institute of Engineering & Technology"
+   ],
+   "National Observatory of Athens": [
+      "Natl Observ Athens"
+   ],
+   "National Astronomical Research Institute of Thailand": [
+      "Natl Astron Res Inst Thailand",
+      "Natl Astron Res Inst Thailand Don Kaeo"
+   ],
+   "Observatori Astronòmic Albanyà": [
+      "Observatori Astronomic Albanya"
+   ],
+   "National Yunlin University of Science and Technology": [],
+   "Okinawa Institute of Science and Technology Graduate University": [
+      "Okinawa Inst Sci & Technol"
+   ],
+   "Observatoire du Mont-Mégantic": [
+      "Observ Astron Mt Megantic",
+      "Observatoire du Mont-Megantic"
+   ],
+   "Mayo Clinic": [
+      "Mayo Clin"
+   ],
+   "Medical University of Vienna": [
+      "Medizinische Universitat Wien"
+   ],
+   "Mohammed V University in Rabat": [],
+   "Nansen Environmental and Remote Sensing Center": [],
+   "ML Analytics": [
+      "ML Analyt"
+   ],
+   "Moorpark College": [
+      "Moorpk Coll"
+   ],
+   "McDonald Observatory": [
+      "McDonald Observ"
+   ],
+   "Laboratoire d’Études Spatiales et d’Instrumentation en Astrophysique (LESIA)": [
+      "Laboratoire d’Etudes Spatiales et d’Instrumentation en Astrophysique",
+      "LESIA - Laboratoire d'Etudes Spatiales et d'Instrumentation en Astrophysique"
+   ],
+   "PES University": [
+      "PES Univ"
+   ],
+   "Canada-France-Hawaii Telescope": [
+      "Telescope Canada-France-Hawaii"
+   ],
+   "South African Astronomical Observatory": [
+      "South African Astron Observ"
+   ],
+   "University at Albany, SUNY": [
+      "State University of New York Albany"
+   ],
+   "Royal Astronomical Society": [
+      "Royal Astron Soc"
+   ],
+   "Royal Military College of Canada": [
+      "Royal Mil Coll Canada"
+   ],
+   "Scuola Normale Superiore": [
+      "Scuola Normale Super Pisa"
+   ],
+   "Pondicherry University": [],
+   "Research Institute for Astronomy and Astrophysics of Maragha": [],
+   "Paul Scherrer Institute": [
+      "Paul Scherrer Institut"
+   ],
+   "Planétarium de Montréal": [
+      "Planetarium Montreal",
+      "Planetarium de Montreal"
+   ],
+   "Perimeter Institute for Theoretical Physics": [
+      "Perimeter Inst Theoret Phys"
+   ],
+   "Ramaiah Institute of Technology": [
+      "Ramaiah Institute of Technolgy Bengaluru"
+   ],
+   "Silesian University of Technology": [
+      "Silesian Tech Univ"
+   ],
+   "Taiyuan University of Technology": [
+      "Taiyuan Univ Technol"
+   ],
+   "Texas Tech University": [],
+   "Technische Universität Dresden": [
+      "Technische Universitat Dresden"
+   ],
+   "Pohang University of Science and Technology (POSTECH)": [
+      "Pohang Univ Sci & Technol POSTECH"
+   ],
+   "Peng Cheng Laboratory": [],
+   "Universidad Técnica Federico Santa María": [
+      "Universidad Tecnica Federico Santa Maria"
+   ],
+   "Universidad Andrés Bello": [
+      "Universidad Andres Bello",
+      "Univ Andres Bello"
+   ],
+   "Universidad de Concepción": [
+      "Universidad de Concepcion",
+      "Univ Concepcion"
+   ],
+   "Universidad Nacional de Educación a Distancia (UNED)": [
+      "Universidad Nacional de Educacion a Distancia",
+      "UNED"
+   ],
+   "University of Valencia": [
+      "Universitat de Valencia",
+      "Univ Valencia"
+   ],
+   "Universidade de Vigo": [
+      "Univ Vigo"
+   ],
+   "Universidad de La Serena": [],
+   "Universidad de Santiago de Chile": [],
+   "University of Cape Town": [],
+   "University of Granada": [
+      "Universidad de Granada",
+      "Univ Granada"
+   ],
+   "University of Louisville": [
+      "Univ Louisville"
+   ],
+   "University of Pittsburgh": [
+      "Univ Pittsburgh"
+   ],
+   "Universidad Politécnica de Madrid": [
+      "Univ Politecn Madrid",
+      "Universidad Politecnica de Madrid"
+   ],
+   "University of Aveiro": [
+      "Universidade de Aveiro",
+      "Univ Aveiro"
+   ],
+   "University of Western Australia": [
+      "The University of Western Australia",
+      "Univ Western Australia"
+   ],
+   "University of Birjand": [
+      "Univ Birjand"
+   ],
+   "Tufts Medical Center": [
+      "Tufts Med Ctr"
+   ],
+   "Rey Juan Carlos University": [
+      "Universidad Rey Juan Carlos",
+      "Univ Rey Juan Carlos",
+      "Univ Rey Juan Carlos Madrid"
+   ],
+   "Universidad Carlos III de Madrid": [
+      "Univ Carlos III Madrid"
+   ],
+   "University of Parma": [
+      "Univ Parma"
+   ],
+   "Maastricht University": [
+      "Universiteit Maastricht"
+   ],
+   "University of Agder": [
+      "Universitetet i Agder"
    ]
 }

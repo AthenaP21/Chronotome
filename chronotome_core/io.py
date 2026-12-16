@@ -1,30 +1,49 @@
-"""Fault-tolerant readers and validation for Scopus and Web of Science exports."""
+"""Content-based readers for bibliographic uploads."""
 
 from __future__ import annotations
 
+import csv
+import zipfile
 import io
-import hashlib
 import re
 import unicodedata
 from dataclasses import dataclass
+from itertools import dropwhile
 from pathlib import Path
-from typing import BinaryIO, Iterable
+from typing import Iterable
 
 import numpy as np
 import pandas as pd
 
-SUPPORTED_EXTENSIONS = {".csv", ".txt", ".xls", ".xlsx"}
+from .wos_categories import wc_continuation_separator
+
 INTERNAL_SOURCE_FILE_COLUMN = "__chronotome_source_file__"
 _DOI_PREFIX_PATTERN = re.compile(
     r"^(?:doi\s*:\s*|https?://(?:dx\.)?doi\.org/)",
     flags=re.IGNORECASE,
 )
 _MISSING_DOI_TOKENS = {"", "na", "n/a", "nan", "none", "null", "<na>"}
-_WOS_MULTIVALUE_TAGS = {"AU", "AF", "C1", "CR", "DE", "ID"}
+_WOS_MULTIVALUE_TAGS = {"AU", "AF", "C1", "CR", "DE", "ID", "WC", "SC", "WE", "FU"}
+_WOS_KEYWORD_TAGS = {"DE", "ID"}
+_WOS_STYLE = re.compile(r"<(italic|bold|monospace|INF|SUP)>([^<>]*)</\1>")
+_WOS_SYMBOLS = {
+    "&lt;": "<", "&gt;": ">", "&amp;": "&", "&quot;": '"', "&apos;": "'",
+    "<middle dot>": "·", "<black square>": "■", "<spacing diaeresis>": "¨", "<circle plus>": "⊕",
+}
+_WOS_SYMBOL = re.compile("|".join(map(re.escape, _WOS_SYMBOLS)))
+_TITLE_HEADERS = {"Title", "Article Title", "TI"}
+_TAGGED_WOS_START = re.compile(
+    r"^(?:(?:FN|VR|PT|TI) |UT +(?:WOS:|(?:https?://(?:api\.)?openalex\.org/(?:works/)?|OpenAlex:\s*)?W\d))",
+    re.IGNORECASE,
+)
+_DELIMITED_TI_HEADER = re.compile(r"^TI +[,;\t]")
+_WOS_TAG = re.compile(r"^[A-Z][A-Z0-9] ")
+_INVALID_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 _CITED_REFERENCE_RAW_COLUMNS = {
     "References",
     "CR",
     "Cited References",
+    "Cited references",
     "Cited References Raw",
 }
 _MISSING_REFERENCE_TOKENS = _MISSING_DOI_TOKENS - {""}
@@ -32,6 +51,13 @@ _MISSING_REFERENCE_TOKENS = _MISSING_DOI_TOKENS - {""}
 
 class InputError(ValueError):
     """Raised when an uploaded bibliometric export cannot be used."""
+
+
+def _validate_text(text: str, line: int | None = None) -> None:
+    """Keep tabs and line breaks but reject characters that cannot round-trip to XLSX."""
+    if match := _INVALID_CONTROL.search(text):
+        location = f" at line {line}" if line else ""
+        raise InputError(f"Invalid control character U+{ord(match[0]):04X}{location}. Check the export encoding.")
 
 
 def normalize_doi(value: object) -> str | pd.NA:
@@ -45,12 +71,11 @@ def normalize_doi(value: object) -> str | pd.NA:
     if isinstance(missing, (bool, np.bool_)) and missing:
         return pd.NA
     text = unicodedata.normalize("NFKC", str(value)).strip()
-    if text.casefold() in _MISSING_DOI_TOKENS:
-        return pd.NA
-    text = _DOI_PREFIX_PATTERN.sub("", text).strip()
+    while _DOI_PREFIX_PATTERN.match(text):
+        text = _DOI_PREFIX_PATTERN.sub("", text, count=1).strip()
     text = re.sub(r"\s+", "", text)
     text = text.rstrip(".,;").casefold()
-    return text if text else pd.NA
+    return pd.NA if text in _MISSING_DOI_TOKENS else text
 
 
 @dataclass
@@ -73,30 +98,17 @@ def _attach_source_filename(frame: pd.DataFrame, filename: str) -> pd.DataFrame:
             f"The upload contains Chronotome's reserved internal column "
             f"'{INTERNAL_SOURCE_FILE_COLUMN}'. Rename that source column and upload it again."
         )
-    annotated = frame.copy()
+    annotated = frame.copy(deep=False)
     annotated[INTERNAL_SOURCE_FILE_COLUMN] = Path(str(filename).replace("\\", "/")).name
     return annotated
 
 
-SCHEMA_FIELDS = {
-    "Scopus": {
-        "required": {"Title"},
-        "recommended": {
-            "Authors", "Author full names", "Source title", "Year", "Cited by", "DOI",
-            "Abstract", "Author Keywords", "Index Keywords", "Document Type",
-            "Affiliations", "References",
-        },
-    },
-    "WoS": {
-        "required": {"Article Title"},
-        "required_alternatives": ({"TI"},),
-        "recommended": {
-            "Authors", "Author Full Names", "Source Title", "Publication Year",
-            "Times Cited, WoS Core", "Times Cited, All Databases", "DOI", "Abstract",
-            "Author Keywords", "Keywords Plus", "Document Type", "Addresses", "CR",
-        },
-    },
-}
+_RECOGNIZED_HEADERS = _TITLE_HEADERS.union({
+    "Authors", "Author full names", "Source title", "Year", "Cited by", "DOI", "Abstract",
+    "Author Keywords", "Index Keywords", "Affiliations", "References", "Publication Year",
+    "Publication ID", "PubYear", "PMID", "Author Full Names", "Source Title", "Addresses",
+    "Times Cited, WoS Core", "PY", "AU", "AF", "SO", "AB", "DI", "TC",
+})
 
 
 def _filename_basename(value: object) -> str:
@@ -120,33 +132,106 @@ def _bytes(uploaded_file) -> tuple[str, bytes]:
     raise InputError("The uploaded object is not a readable file.")
 
 
-def parse_wos_plaintext(content: bytes) -> pd.DataFrame:
-    """Parse tagged WoS plain text (PT/AU/TI/.../ER) into records."""
-    text = content.decode("utf-8", errors="replace")
+def _text_encodings(content: bytes) -> tuple[str, ...]:
+    if content.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        return ("utf-32",)
+    if content.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return ("utf-16",)
+    if content.startswith(b"\xef\xbb\xbf"):
+        return ("utf-8-sig",)
+    return ("utf-8", "cp1252")
+
+
+def _text_stream(content: bytes, encoding: str) -> io.TextIOWrapper:
+    return io.TextIOWrapper(io.BytesIO(content), encoding=encoding, errors="strict", newline="")
+
+
+def _wos_display_text(text: str) -> str:
+    """Read inline typography as text without treating scientific notation as HTML."""
+    if "<" in text:
+        # A subscript may itself contain a chemical formula with subscripts.
+        for _ in range(2):
+            text, count = _WOS_STYLE.subn(r"\2", text)
+            if not count:
+                break
+        text = re.sub(r"(?<=[a-zA-Z])<acute accent>", "", text)
+        text = re.sub(r" ?(?:<br */> *)+", " ", text)
+    if "<" in text or "&" in text:
+        text = _WOS_SYMBOL.sub(lambda m: _WOS_SYMBOLS[m[0]], text)
+    return text
+
+
+def _read_tagged_wos(lines: Iterable[str]) -> pd.DataFrame:
     records: list[dict[str, str]] = []
     current: dict[str, str] = {}
     current_tag: str | None = None
-    for line in text.splitlines():
-        if line.startswith("ER"):
-            if current:
-                records.append(current)
-            current, current_tag = {}, None
-        elif re.match(r"^[A-Z][A-Z0-9] ", line):
+    warnings: list[str] = []
+
+    def finish_record(recovered: bool = False) -> None:
+        nonlocal current, current_tag
+        if current:
+            for tag in ("TI", "AB", "DE", "ID"):
+                if tag in current:
+                    current[tag] = _wos_display_text(current[tag])
+            records.append(current)
+            if recovered:
+                warnings.append(f"Tagged record {len(records)} has no ER terminator; its boundary was recovered.")
+        current, current_tag = {}, None
+
+    for line_number, line in enumerate(lines, 1):
+        _validate_text(line, line_number)
+        boundary = line.rstrip()
+        if boundary in {"ER", "EF"}:
+            finish_record(recovered=boundary == "EF")
+        elif _WOS_TAG.match(line):
             current_tag = line[:2]
+            if current_tag in {"FN", "VR"}:
+                finish_record(recovered=True)
+                continue
+            # Some tagged records put UT before PT. Do not detach the
+            # accession from its title when recovering a missing ER marker.
+            if (current_tag == "PT" and current and current.keys() != {"UT"}) or (
+                current_tag == "UT" and "UT" in current and "TI" in current
+            ):
+                tag = current_tag
+                finish_record(recovered=True)
+                current_tag = tag
             value = line[3:].strip()
             if current_tag in current and value:
                 separator = "; " if current_tag in _WOS_MULTIVALUE_TAGS else " "
-                current[current_tag] += separator + value
+                previous = current[current_tag]
+                if current_tag in _WOS_KEYWORD_TAGS and previous.endswith(";"):
+                    separator = " "
+                current[current_tag] = previous + separator + value if previous else value
             else:
-                current[current_tag] = value
+                current.setdefault(current_tag, value)
         elif line.startswith("   ") and current_tag:
             value = line.strip()
             if value:
                 separator = "; " if current_tag in _WOS_MULTIVALUE_TAGS else " "
-                current[current_tag] += separator + value
-    if current:
-        records.append(current)
-    return pd.DataFrame(records)
+                previous = current[current_tag]
+                # DE and ID wrap at word boundaries. Only a printed semicolon
+                # or a repeated tag separates entries, unlike one-author-per-line AU.
+                if current_tag in _WOS_KEYWORD_TAGS:
+                    separator = " "
+                elif current_tag == "WC":
+                    separator = wc_continuation_separator(previous, value)
+                current[current_tag] = previous + separator + value if previous else value
+    finish_record(recovered=True)
+    result = pd.DataFrame(records)
+    result.attrs["parse_warnings"] = warnings
+    return result
+
+
+def parse_wos_plaintext(content: bytes) -> pd.DataFrame:
+    """Parse tagged WoS records without replacing undecodable characters."""
+    for encoding in _text_encodings(content):
+        try:
+            with _text_stream(content, encoding) as source:
+                return _read_tagged_wos(source)
+        except UnicodeDecodeError:
+            continue
+    raise InputError("Could not decode tagged Web of Science text. Re-export as UTF-8 or UTF-16.")
 
 
 def _reference_upload_value(value: object) -> object:
@@ -179,294 +264,218 @@ def _overlay_uploaded_reference_columns(
     return frame
 
 
-def _read_csv_preserving_empty_references(bio: io.BytesIO, **kwargs) -> pd.DataFrame:
-    """Read delimited data while distinguishing blank raw references from missing."""
-    bio.seek(0)
-    frame = pd.read_csv(bio, **kwargs)
-    reference_columns = [
-        column
-        for column in frame.columns
-        if str(column).strip() in _CITED_REFERENCE_RAW_COLUMNS
-    ]
-    if not reference_columns:
-        return frame
-    bio.seek(0)
-    preserved = pd.read_csv(
-        bio,
-        **kwargs,
-        usecols=reference_columns,
-        keep_default_na=False,
-        converters={column: _reference_upload_value for column in reference_columns},
-    )
-    return _overlay_uploaded_reference_columns(frame, preserved, reference_columns)
-
-
 def _read_excel_preserving_empty_references(bio: io.BytesIO) -> pd.DataFrame:
     """Read a workbook while distinguishing blank raw references from missing."""
     bio.seek(0)
-    frame = pd.read_excel(bio)
-    reference_columns = [
-        column
-        for column in frame.columns
-        if str(column).strip() in _CITED_REFERENCE_RAW_COLUMNS
-    ]
-    if not reference_columns:
-        return frame
-    bio.seek(0)
-    preserved = pd.read_excel(
-        bio,
-        usecols=reference_columns,
-        keep_default_na=False,
-        converters={column: _reference_upload_value for column in reference_columns},
-    )
+    with pd.ExcelFile(bio) as book:
+        # Inspect the original header before pandas renames duplicates to ".1", ".2", ...
+        first = book.parse(header=None, nrows=1, keep_default_na=False)
+        if first.empty:
+            raise InputError("Workbook has no column names.")
+        names = [str(value).strip() for value in first.iloc[0] if str(value).strip()]
+        if len(set(names)) != len(names):
+            raise InputError("Workbook contains duplicate column names. Rename or remove them before uploading.")
+        frame = book.parse()
+        reference_columns = [
+            column for column in frame.columns if str(column).strip() in _CITED_REFERENCE_RAW_COLUMNS
+        ]
+        if not reference_columns:
+            return frame
+        preserved = book.parse(
+            usecols=reference_columns,
+            keep_default_na=False,
+            converters={column: _reference_upload_value for column in reference_columns},
+        )
     return _overlay_uploaded_reference_columns(frame, preserved, reference_columns)
+
+
+def _delimited_header(source: io.TextIOWrapper, delimiter: str, quoting: int) -> list[str]:
+    source.seek(0)
+    reader = csv.reader(dropwhile(lambda line: not line.strip() and delimiter not in line, source), delimiter=delimiter,
+                        quoting=quoting, strict=True)
+    return [column.strip() for column in next(reader, [])]
+
+
+def _validate_delimited_rows(source: io.TextIOWrapper, delimiter: str, quoting: int,
+                             width: int, name: str) -> None:
+    """Check row widths and quoting without holding decoded copies of the upload."""
+    source.seek(0)
+    last_line = ""
+
+    def checked_lines():
+        nonlocal last_line
+        for number, line in enumerate(source, 1):
+            _validate_text(line, number)
+            last_line = line
+            yield line
+
+    reader = csv.reader(checked_lines(), delimiter=delimiter, quoting=quoting, strict=True)
+    try:
+        for row in reader:
+            if (last_line.strip() or delimiter in last_line) and len(row) != width:
+                raise InputError(
+                    f"'{name}' has {len(row)} fields in the record ending on line {reader.line_num}; "
+                    f"the header has {width}. No records were skipped. Check the export's delimiters and quoting."
+                )
+    except csv.Error as exc:
+        raise InputError(
+            f"'{name}' contains malformed quoting near line {reader.line_num}. No records were skipped. "
+            "Check quoting or re-export the file."
+        ) from exc
+
+
+def _read_delimited_export(content: bytes, source: io.TextIOWrapper, name: str) -> tuple[pd.DataFrame, str]:
+    csv.field_size_limit(max(csv.field_size_limit(), len(content)))
+    candidates = []
+    for delimiter in ("\t", ",", ";"):
+        # A WoS TSV may contain literal quotes, but quoted headers indicate CSV quoting.
+        modes = (csv.QUOTE_NONE, csv.QUOTE_MINIMAL) if delimiter == "\t" else (csv.QUOTE_MINIMAL,)
+        for quoting in modes:
+            try:
+                header = _delimited_header(source, delimiter, quoting)
+            except csv.Error:
+                continue
+            if len(header) > 1 or _TITLE_HEADERS.intersection(header):
+                candidates.append((delimiter, quoting, header))
+    if not candidates:
+        raise InputError(f"'{name}' has no recognizable bibliographic records or delimited header.")
+
+    # Known fields distinguish formats, including WoS text with quoted
+    # column names. Equal headers retain the legacy TSV quoting preference.
+    candidates.sort(
+        key=lambda candidate: (len(_RECOGNIZED_HEADERS.intersection(candidate[2])), len(candidate[2]),
+                               -sum(col.startswith('"') for col in candidate[2])),
+        reverse=True,
+    )
+    selected_delimiter, _, selected_header = candidates[0]
+    failures = []
+    for delimiter, quoting, header in candidates:
+        if delimiter != selected_delimiter or header != selected_header:
+            continue
+        named_columns = [column for column in header if column]
+        if len(set(named_columns)) != len(named_columns):
+            raise InputError(f"'{name}' contains duplicate column names. Rename or remove them before uploading.")
+        try:
+            _validate_delimited_rows(source, delimiter, quoting, len(header), name)
+        except InputError as exc:
+            failures.append(exc)
+            continue
+        break
+    else:
+        raise failures[0]
+
+    # Integer-position converters let the C reader preserve empty reference
+    # cells in one pass while retaining normal NA handling in other columns.
+    converters = {index: _reference_upload_value for index, column in enumerate(header)
+                  if column in _CITED_REFERENCE_RAW_COLUMNS}
+    # These are labels, not quantities. Numeric inference loses leading zeros
+    # (e.g. ISSN 03029743) and adds a decimal suffix when a row is blank.
+    literal_fields = {"ISSN", "ISBN", "Art. No.", "Page start", "Page end", "Author(s) ID"}
+    dtypes = {i: str for i, column in enumerate(header) if column in literal_fields}
+    try:
+        frame = pd.read_csv(
+            io.BytesIO(content), sep=delimiter, encoding=source.encoding, engine="c",
+            on_bad_lines="error", quoting=quoting, low_memory=False, converters=converters, dtype=dtypes,
+        )
+    except pd.errors.ParserError as exc:
+        raise InputError(f"Could not read '{name}': {exc}") from exc
+    frame.columns = [str(column).strip() for column in frame.columns]
+    label = {",": "Comma-delimited CSV", "\t": "Tab-delimited text", ";": "Semicolon-delimited CSV"}[delimiter]
+    literal_quotes = "; literal quotes" if quoting == csv.QUOTE_NONE else ""
+    frame.attrs.update(format="TSV" if delimiter == "\t" else "CSV", delimiter=delimiter, encoding=source.encoding)
+    return frame, f"{label} ({source.encoding}{literal_quotes})"
+
+
+def _check_xlsx(content: bytes) -> None:
+    """Check the container before letting a workbook reader expand it."""
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        members = archive.infolist()
+        names = {entry.filename for entry in members}
+        if not {"[Content_Types].xml", "xl/workbook.xml"} <= names:
+            raise InputError("ZIP data is not an XLSX workbook.")
+        if len(members) > 10000 or len(members) != len(names) or sum(
+            entry.file_size for entry in members
+        ) > 512 * 1024**2:
+            raise InputError("Workbook exceeds safe unpacking limits or has duplicate entries.")
+        if any(entry.flag_bits & 1 or entry.filename.lower().endswith("vbaproject.bin") for entry in members):
+            raise InputError("Encrypted or macro-enabled workbooks are not supported.")
+
+
+_NATIVE_START = re.compile(r"^(?:[<{\[@%]|PMID\s*-\s*|TY\s*-\s*|Scopus\s*$)", re.I)
+
+
+def _read_upload_content(name: str, content: bytes) -> tuple[pd.DataFrame, str]:
+    if not content or content.isspace():
+        raise InputError(f"'{name}' is empty.")
+    if content.startswith((b"PK\x03\x04", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")):
+        try:
+            xlsx = content.startswith(b"PK")
+            if xlsx:
+                _check_xlsx(content)
+            frame = _read_excel_preserving_empty_references(io.BytesIO(content))
+            frame.attrs["format"] = "XLSX" if xlsx else "XLS"
+            return frame, "Excel workbook"
+        except InputError:
+            raise
+        except Exception as exc:
+            raise InputError(f"Could not read the Excel workbook '{name}': {exc}") from exc
+    if content.startswith((b"%PDF-", b"MZ", b"\x7fELF", b"\x89PNG", b"\x1f\x8b", b"PK\x05\x06")):
+        raise InputError("Unsupported binary file. Upload bibliographic records.")
+    for encoding in _text_encodings(content):
+        try:
+            with _text_stream(content, encoding) as source:
+                first_line = next((line for line in source if line.strip()), "")
+                _validate_text(first_line)
+                if not first_line:
+                    raise InputError(f"'{name}' has no usable text header.")
+                if _NATIVE_START.match(first_line.lstrip()):
+                    from .native_readers import read_native
+                    source.seek(0)
+                    text = source.read()
+                    _validate_text(text)
+                    try:
+                        native = read_native(text)
+                    except ValueError as exc:
+                        raise InputError(str(exc)) from exc
+                    if native is None:
+                        raise InputError("Unsupported structured record format.")
+                    frame, kind = native
+                    frame.attrs.update(format=kind, encoding=encoding)
+                    return frame, f"{kind} ({encoding})"
+                if _TAGGED_WOS_START.match(first_line) and not _DELIMITED_TI_HEADER.match(first_line):
+                    source.seek(0)
+                    frame = _read_tagged_wos(source)
+                    if not frame.empty and "TI" in frame:
+                        frame.attrs.update(format="Tagged text", encoding=encoding)
+                        return frame, f"Tagged plaintext ({encoding})"
+                    raise InputError(f"'{name}' contains no usable tagged records with a TI title field.")
+                # Some Dimensions exports precede their table with a search description.
+                if re.match(r'^"?Data source:\s*Dimensions\b', first_line, re.I):
+                    preamble = first_line.strip()
+                    payload = source.read().lstrip("\r\n").encode(encoding)
+                    with _text_stream(payload, encoding) as body:
+                        frame, strategy = _read_delimited_export(payload, body, name)
+                        frame.attrs["preamble"] = preamble
+                        return frame, strategy
+                return _read_delimited_export(content, source, name)
+        except UnicodeDecodeError:
+            continue
+    raise InputError(f"Could not decode '{name}'. Re-export as UTF-8 or UTF-16.")
 
 
 def read_uploaded_file_detailed(uploaded_file) -> tuple[pd.DataFrame, str]:
     """Read an upload and report the parser strategy that succeeded."""
-    name, content = _bytes(uploaded_file)
-    suffix = Path(name).suffix.lower()
-    if suffix not in SUPPORTED_EXTENSIONS:
-        raise InputError(
-            f"Unsupported file type '{suffix or 'unknown'}'. Upload CSV, TXT, XLS, or XLSX."
-        )
-    bio = io.BytesIO(content)
-    errors: list[str] = []
-    if suffix in {".xls", ".xlsx"}:
-        try:
-            return _read_excel_preserving_empty_references(bio), "Excel workbook"
-        except Exception as exc:
-            errors.append(f"Excel reader: {exc}")
-            bio.seek(0)
-            try:
-                return _read_csv_preserving_empty_references(
-                    bio, sep="\t", on_bad_lines="skip", quoting=3
-                ), "Tab-delimited fallback"
-            except Exception as exc2:
-                errors.append(f"tab fallback: {exc2}")
-    elif suffix == ".csv":
-        for sep in (",", "\t"):
-            bio.seek(0)
-            try:
-                frame = _read_csv_preserving_empty_references(
-                    bio, sep=sep, on_bad_lines="skip", low_memory=False
-                )
-                if frame.shape[1] > 1:
-                    strategy = "Comma-delimited CSV" if sep == "," else "Tab-delimited CSV fallback"
-                    return frame, strategy
-            except Exception as exc:
-                errors.append(f"CSV separator {sep!r}: {exc}")
-    else:
-        try:
-            frame = _read_csv_preserving_empty_references(
-                bio, sep="\t", on_bad_lines="skip", quoting=3, low_memory=False
-            )
-            if frame.shape[1] > 1:
-                return frame, "Tab-delimited text"
-        except Exception as exc:
-            errors.append(f"tab reader: {exc}")
-        frame = parse_wos_plaintext(content)
-        if not frame.empty:
-            return frame, "Tagged WoS plaintext"
-    detail = "; ".join(errors[-2:])
-    raise InputError(f"Could not read '{name}'. Confirm it is a valid bibliometric export. {detail}")
+    return _read_upload_content(*_bytes(uploaded_file))
 
 
 def read_uploaded_file(uploaded_file) -> pd.DataFrame:
-    """Read CSV, tab text, XLS, or XLSX using the notebook's fallback order."""
+    """Read a delimited, tagged text, or Excel bibliographic export."""
     return read_uploaded_file_detailed(uploaded_file)[0]
 
 
-def detect_source(columns: Iterable[str]) -> str:
-    """Detect Scopus or WoS from the original export column names."""
-    cols = {str(c).strip() for c in columns}
-    scopus_signals = {"Title", "Author full names", "Source title", "Year", "Cited by", "Index Keywords", "Art. No.", "Affiliations", "References"}
-    wos_signals = {"Article Title", "Source Title", "Publication Year", "Times Cited, WoS Core", "WoS Categories", "Addresses", "CR", "TI", "SO", "AU"}
-    scopus_score = len(cols & scopus_signals)
-    wos_score = len(cols & wos_signals)
-    if scopus_score == wos_score == 0:
-        raise InputError(
-            "The columns do not look like a Scopus or Web of Science export. "
-            "Export the full bibliographic record and cited references."
-        )
-    return "Scopus" if scopus_score > wos_score else "WoS"
-
-
-def load_uploads(uploaded_files) -> list[LoadedFile]:
-    """Read one or more uploads and concatenate split files within each source."""
-    files = uploaded_files if isinstance(uploaded_files, (list, tuple)) else [uploaded_files]
-    loaded: list[LoadedFile] = []
-    for item in files:
-        frame, strategy = read_uploaded_file_detailed(item)
-        if frame.empty:
-            raise InputError(f"'{getattr(item, 'name', 'upload')}' contains no records.")
-        frame.columns = [str(c).strip() for c in frame.columns]
-        name = _filename_basename(getattr(item, "name", "upload"))
-        frame = _attach_source_filename(frame, name)
-        loaded.append(LoadedFile(name, detect_source(frame.columns), frame, strategy, Path(name).suffix.lower()))
-    return loaded
-
-
-def _has_required_fields(columns: set[str], source: str) -> bool:
-    schema = SCHEMA_FIELDS[source]
-    if schema["required"].issubset(columns):
-        return True
-    return any(option.issubset(columns) for option in schema.get("required_alternatives", ()))
-
-
-def _schema_coverage(columns: set[str], source: str) -> tuple[int, int, float]:
-    recommended = SCHEMA_FIELDS[source]["recommended"]
-    present = len(columns & recommended)
-    return present, len(recommended), present / len(recommended) * 100
-
-
-def _appendage_identity(filename: str) -> tuple[str, int, str]:
-    match = re.match(r"^(.*)_(\d+)\.(xls|xlsx|txt|csv)$", Path(filename).name, re.IGNORECASE)
-    if not match:
-        raise InputError(
-            f"Appendage file '{filename}' must end in _NUMBER followed by .csv, .txt, .xls, or .xlsx."
-        )
-    return match.group(1), int(match.group(2)), "." + match.group(3).lower()
-
-
 def inspect_source_uploads(uploaded_files, source: str, mode: str = "single") -> dict:
-    """Validate source-specific uploads and return rich ingestion signals.
+    """Inspect an explicitly grouped source using the same evidence as the file-first API."""
+    from .import_review import plan_for_sources, source_verification
 
-    In appendage mode, filenames must share one base and extension and end in a
-    numeric part suffix. Parts are returned in numeric order.
-    """
-    if source not in SCHEMA_FIELDS:
-        raise InputError(f"Unknown bibliographic source: {source}")
-    files = list(uploaded_files or [])
-    if not files:
-        raise InputError(f"Upload at least one {source} file.")
-    if mode == "single" and len(files) != 1:
-        raise InputError(f"Single-file mode accepts exactly one {source} file. Choose Appendage for split exports.")
-    if mode == "appendage" and len(files) < 2:
-        raise InputError(f"Appendage mode requires at least two numbered {source} files.")
-
-    identities = []
-    if mode == "appendage":
-        identities = [_appendage_identity(getattr(item, "name", "upload")) for item in files]
-        bases = {base.lower() for base, _, _ in identities}
-        extensions = {ext for _, _, ext in identities}
-        parts = [part for _, part, _ in identities]
-        if len(bases) != 1:
-            raise InputError(f"{source} appendage files belong to different filename series: {sorted(bases)}")
-        if len(extensions) != 1:
-            raise InputError(f"{source} appendage files must use the same extension; found {sorted(extensions)}.")
-        if len(parts) != len(set(parts)):
-            raise InputError(f"{source} appendage contains duplicate part numbers.")
-        ordered = sorted(zip(files, identities), key=lambda pair: pair[1][1])
-    else:
-        ordered = [(files[0], (Path(getattr(files[0], "name", "upload")).stem, 0,
-                               Path(getattr(files[0], "name", "upload")).suffix.lower()))]
-
-    loaded: list[LoadedFile] = []
-    file_rows: list[dict] = []
-    warnings: list[str] = []
-    content_hashes: set[str] = set()
-    first_columns: set[str] | None = None
-    for item, (series, part, extension) in ordered:
-        name, content = _bytes(item)
-        digest = hashlib.sha256(content).hexdigest()
-        if digest in content_hashes:
-            warnings.append(f"'{name}' has identical content to another uploaded file.")
-        content_hashes.add(digest)
-        frame, strategy = read_uploaded_file_detailed(item)
-        if frame.empty:
-            raise InputError(f"'{name}' contains no records.")
-        frame.columns = [str(column).strip() for column in frame.columns]
-        columns = set(frame.columns)
-        detected = detect_source(columns)
-        required_ok = _has_required_fields(columns, source)
-        if detected != source:
-            raise InputError(
-                f"'{name}' was uploaded as {source}, but its columns look like {detected}. Move it to the {detected} uploader."
-            )
-        if not required_ok:
-            required = "Title" if source == "Scopus" else "Article Title (or TI in tagged text)"
-            raise InputError(f"'{name}' is missing the required {source} title field: {required}.")
-        present, expected, coverage = _schema_coverage(columns, source)
-        columns_match = first_columns is None or columns == first_columns
-        if first_columns is not None and not columns_match:
-            missing = sorted(first_columns - columns)
-            added = sorted(columns - first_columns)
-            warnings.append(
-                f"'{name}' has a different schema from the first {source} part "
-                f"(missing: {missing or 'none'}; additional: {added or 'none'})."
-            )
-        first_columns = columns if first_columns is None else first_columns
-        frame = _attach_source_filename(frame, name)
-        loaded.append(LoadedFile(name, source, frame, strategy, extension, part or None, series))
-        file_rows.append({
-            "File": name, "Part": part if mode == "appendage" else "—", "Extension": extension,
-            "Parser": strategy, "Detected source": detected, "Rows": len(frame), "Columns": len(columns),
-            "Required title": "Present", "Recommended fields": f"{present}/{expected}",
-            "Schema coverage": f"{coverage:.0f}%", "Matches first schema": "Yes" if columns_match else "No",
-            "Status": "Ready" if columns_match else "Ready with warning",
-        })
-
-    if mode == "appendage":
-        parts = [item.part_number for item in loaded]
-        expected_parts = list(range(min(parts), max(parts) + 1))
-        missing_parts = sorted(set(expected_parts) - set(parts))
-        if missing_parts:
-            warnings.append(f"{source} appendage part sequence has gaps: missing {missing_parts}.")
-        if min(parts) != 1:
-            warnings.append(f"{source} appendage starts at part {min(parts)}, not part 1.")
-
-    combined = pd.concat([item.data for item in loaded], ignore_index=True, sort=False)
-    year_column = "Year" if source == "Scopus" else ("Publication Year" if "Publication Year" in combined else "PY")
-    years = pd.to_numeric(combined.get(year_column, pd.Series(dtype=float)), errors="coerce").dropna()
-    doi_column = "DOI" if "DOI" in combined else ("DI" if "DI" in combined else None)
-    dois = combined[doi_column].map(normalize_doi).astype("string") if doi_column else pd.Series(dtype="string")
-    title_column = "Title" if source == "Scopus" else ("Article Title" if "Article Title" in combined else "TI")
-    affiliation_column = "Affiliations" if source == "Scopus" else ("Addresses" if "Addresses" in combined else "C1")
-    summary = {
-        "Source": source, "Mode": "Appendage" if mode == "appendage" else "Single file",
-        "Files": len(loaded), "Records": len(combined),
-        "Columns (union)": len([column for column in combined.columns if column != INTERNAL_SOURCE_FILE_COLUMN]),
-        "Year range": f"{int(years.min())}–{int(years.max())}" if not years.empty else "Not detected",
-        "Titles present": int(combined[title_column].notna().sum()) if title_column in combined else 0,
-        "DOI coverage": f"{dois.notna().mean() * 100:.1f}%" if doi_column else "Not available",
-        "Raw duplicate DOI rows": int(dois[dois.notna() & dois.ne("")].duplicated(keep=False).sum()) if doi_column else 0,
-        "Affiliation coverage": (
-            f"{combined[affiliation_column].notna().mean() * 100:.1f}%" if affiliation_column in combined else "Not available"
-        ),
-    }
-    return {"loaded": loaded, "combined": combined, "files": pd.DataFrame(file_rows),
-            "summary": summary, "warnings": warnings}
-
-
-def combine_by_source(loaded: list[LoadedFile]) -> dict[str, pd.DataFrame]:
-    """Stack uploaded split exports by detected database, preserving file order."""
-    result: dict[str, pd.DataFrame] = {}
-    for source in ("Scopus", "WoS"):
-        parts = [item.data for item in loaded if item.source == source]
-        if parts:
-            result[source] = pd.concat(parts, ignore_index=True, sort=False)
-    return result
-
-
-def inspect_uploads(uploaded_files) -> dict:
-    """Return pre-analysis metadata for Streamlit without changing the data."""
-    loaded = load_uploads(uploaded_files)
-    sources = combine_by_source(loaded)
-    records = sum(len(frame) for frame in sources.values())
-    columns = sorted({
-        col for frame in sources.values() for col in frame.columns
-        if col != INTERNAL_SOURCE_FILE_COLUMN
-    })
-    year_values = []
-    for source, frame in sources.items():
-        year_col = "Year" if source == "Scopus" else "Publication Year"
-        if year_col in frame:
-            year_values.extend(pd.to_numeric(frame[year_col], errors="coerce").dropna().tolist())
-    return {
-        "records": records,
-        "columns": columns,
-        "sources": {key: len(value) for key, value in sources.items()},
-        "year_range": (int(min(year_values)), int(max(year_values))) if year_values else None,
-        "files": [{"name": item.name, "source": item.source, "records": len(item.data)} for item in loaded],
-    }
+    plan = plan_for_sources({source: uploaded_files}, {source: mode})
+    return source_verification(plan, source)

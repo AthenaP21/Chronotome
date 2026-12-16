@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Research lineages</title>
+<style>
+  body {margin:0; color:#263238; font:13px/1.35 system-ui,sans-serif}
+  main {background:#fff; border-radius:8px; overflow:hidden}
+  #map {max-height:36rem; overflow:auto}
+  svg {display:block; margin:auto}
+  path {cursor:pointer; transition:opacity .15s}
+  path:is(:focus-visible,:hover,[aria-pressed=true]) {opacity:.95; stroke:#102720; stroke-width:1.6; outline:none}
+  output {display:block; text-align:center; padding:8px; background:#f1f5f6}
+  output:empty {display:none}
+</style>
+</head><body>
+<main><div id="map"></div><output aria-live="polite"></output></main>
+<script src="lineages.js"></script>
+</body></html>

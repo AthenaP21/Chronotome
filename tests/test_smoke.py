@@ -76,7 +76,7 @@ class ChronotomeSmokeTest(unittest.TestCase):
 
     def test_full_background_workflow_packages_all_stages_without_validation(self):
         frame = pd.DataFrame({
-            "Title": ["Paper A", "Paper B"],
+            "Title": ["Exoplanet transit", "Exoplanets orbit"],
             "Dominant_Topic": [1, 1],
             "Institutions_Extracted": [["A", "B"], ["A", "C"]],
             "Countries_Extracted": [["Germany"], ["Germany", "France"]],
@@ -111,8 +111,8 @@ class ChronotomeSmokeTest(unittest.TestCase):
             patch("chronotome_core.runner.run_corpus_bibliometrics", return_value=ordinary),
             patch("chronotome_core.runner.run_geographic_bibliometrics", return_value=ordinary),
             patch("chronotome_core.runner.run_advanced_analyses", return_value=ordinary),
-            patch("chronotome_core.runner.run_thematic_preprocessing", return_value=ordinary),
-            patch("chronotome_core.runner.run_topic_model_evaluation", return_value=evaluation),
+            patch("chronotome_core.thematic_bibliometrics._wordcloud", return_value=None),
+            patch("chronotome_core.runner.run_topic_model_evaluation", return_value=evaluation) as evaluate,
             patch("chronotome_core.runner.run_final_topic_models", return_value=ordinary),
             patch("chronotome_core.runner.run_advanced_thematic_analysis", return_value=ordinary),
             patch("chronotome_core.runner.run_institutional_analysis", side_effect=institutional_side_effect) as run_inst,
@@ -123,8 +123,11 @@ class ChronotomeSmokeTest(unittest.TestCase):
                 config={"run_topic_institutional": False},
             )
 
-        self.assertEqual(run_inst.call_count, 6)
-        self.assertEqual(run_comm.call_count, 6)
+        self.assertEqual(
+            [call.kwargs["analysis_name"] for call in run_inst.call_args_list],
+            ["Global_All", "Global_MCP", "Global_SCP"],
+        )
+        self.assertEqual(run_comm.call_count, 3)
         self.assertEqual(
             set(result),
             {"processed_data", "stages", "manifest", "warnings", "exports", "metadata", "config"},
@@ -132,17 +135,24 @@ class ChronotomeSmokeTest(unittest.TestCase):
         community_stages = {
             key for key in result["stages"] if key.startswith(("31_", "32_", "33_", "34_", "35_", "36_"))
         }
-        self.assertEqual(len(community_stages), 6)
+        self.assertEqual(community_stages, {
+            "31_communities_Global_All", "32_communities_Global_MCP", "33_communities_Global_SCP",
+        })
         self.assertIs(result["processed_data"], ordinary["data"])
         self.assertIn("final_rss_mb", result["metadata"])
         archive = zipfile.ZipFile(io.BytesIO(result["exports"]["chronotome_complete_background_workflow.zip"]))
         names = archive.namelist()
+        model_input = evaluate.call_args.args[0]
+        self.assertEqual(model_input.loc[1, "Title"], "Exoplanets orbit")
+        self.assertEqual(model_input.loc[1, "Processed_Text"].split()[0], "exoplanet")
+        merges = pd.read_csv(io.BytesIO(archive.read("06_thematic_preprocessing/Results/term_variant_merges.csv")))
+        self.assertIn(("exoplanets", "exoplanet"), list(zip(merges["Plural"], merges["Singular"])))
         self.assertTrue(any(name.endswith(".xlsx") for name in names))
         self.assertTrue(any("/Plots/" in name for name in names))
         self.assertFalse(any(name.lower().endswith(".zip") for name in names))
         self.assertFalse(result["manifest"]["Stage"].str.contains("validation", case=False).any())
 
-    def test_institutional_six_scope_filters_and_exports(self):
+    def test_global_institutional_filters_and_exports(self):
         rows = [
             {
                 "Title": "EU MCP", "Countries_Extracted": ["Germany", "France"],
@@ -164,8 +174,9 @@ class ChronotomeSmokeTest(unittest.TestCase):
         frame = pd.DataFrame(rows)
         expected_articles = {
             "Global_All": 4, "Global_MCP": 2, "Global_SCP": 2,
-            "EU_All": 2, "EU_MCP": 1, "EU_SCP": 1,
         }
+        with self.assertRaisesRegex(ValueError, "Unknown institutional analysis"):
+            run_institutional_analysis(frame, analysis_name="EU_All")
         for name, expected in expected_articles.items():
             result = run_institutional_analysis(frame, analysis_name=name, top_n_plot=5)
             self.assertEqual(result["metadata"]["articles"], expected)
@@ -508,12 +519,16 @@ class ChronotomeSmokeTest(unittest.TestCase):
         self.assertNotIn("prisma_flow.png", result["exports"])
         self.assertFalse(result["preprocessing_audit"]["schema_mapping"].empty)
 
-    def test_appendage_rejects_mixed_series(self):
+    def test_explicit_appendage_accepts_renames_and_detects_copies(self):
+        first = Upload(self.small_scopus(), "query_a_1.csv")
+        last = Upload(self.small_scopus(3), "my extra papers.xlsx")
+        copy = Upload(self.small_scopus(), "query_b_2.csv")
+        result = inspect_source_uploads([first, last, copy], "Scopus", "appendage")
+        self.assertEqual(len(result["combined"]), 6)
+        self.assertEqual([f.name for f in result["loaded"]], ["query_a_1.csv", "my extra papers.xlsx"])
         with self.assertRaises(InputError):
-            inspect_source_uploads(
-                [Upload(self.small_scopus(), "query_a_1.csv"), Upload(self.small_scopus(), "query_b_2.csv")],
-                "Scopus", "appendage",
-            )
+            inspect_source_uploads([first, Upload(pd.DataFrame({"Article Title": ["WoS"],
+                                   "Times Cited, WoS Core": [1]}), "query_a_2.csv")], "Scopus", "appendage")
 
     def test_merged_scopus_wos_workflow(self):
         countries = ["Germany", "France", "United States", "Romania"]

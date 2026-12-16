@@ -32,22 +32,12 @@ except ImportError:  # pragma: no cover - optional dependency
     ADJUST_TEXT_AVAILABLE = False
 
 
-EU27_COUNTRIES = {
-    "Austria", "Belgium", "Bulgaria", "Croatia", "Cyprus", "Czechia",
-    "Denmark", "Estonia", "Finland", "France", "Germany", "Greece", "Hungary",
-    "Ireland", "Italy", "Latvia", "Lithuania", "Luxembourg", "Malta",
-    "Netherlands", "Poland", "Portugal", "Romania", "Slovakia", "Slovenia",
-    "Spain", "Sweden",
+GLOBAL_INSTITUTIONAL_MODES = {
+    "Global_All": "All",
+    "Global_MCP": "MCP",
+    "Global_SCP": "SCP",
 }
-
-ANALYSIS_CONFIGS = {
-    "Global_All": {"network_type": "Global", "publication_type": "All", "is_eu": False},
-    "Global_MCP": {"network_type": "Global", "publication_type": "MCP", "is_eu": False},
-    "Global_SCP": {"network_type": "Global", "publication_type": "SCP", "is_eu": False},
-    "EU_All": {"network_type": "EU", "publication_type": "All", "is_eu": True},
-    "EU_MCP": {"network_type": "EU", "publication_type": "MCP", "is_eu": True},
-    "EU_SCP": {"network_type": "EU", "publication_type": "SCP", "is_eu": True},
-}
+_NETWORK_ELIGIBLE = "Institutions_Network_Eligible"
 
 
 def ensure_list(value) -> list:
@@ -77,6 +67,15 @@ def _clean_institution(value) -> str:
     return text
 
 
+def _institution_list(values) -> list[str]:
+    return list(dict.fromkeys(filter(None, (_clean_institution(v) for v in ensure_list(values)))))
+
+
+def _network_institutions(values, credited: list[str]) -> list[str]:
+    allowed = set(credited)
+    return [name for name in _institution_list(values) if name in allowed]
+
+
 def _country_classification(countries: list) -> str:
     clean = {str(country).strip() for country in countries if str(country).strip()}
     if len(clean) == 1:
@@ -95,13 +94,18 @@ def prepare_institutional_dataset(data: pd.DataFrame) -> tuple[pd.DataFrame, lis
             "The institutional handoff dataset must contain `Institutions_Extracted` "
             "(the geographic export retains this column)."
         )
-    frame["Institutions_Extracted"] = frame["Institutions_Extracted"].apply(
-        lambda values: list(dict.fromkeys(filter(None, (_clean_institution(v) for v in ensure_list(values)))))
-    )
+    frame["Institutions_Extracted"] = frame["Institutions_Extracted"].map(_institution_list)
+    if _NETWORK_ELIGIBLE in frame:
+        # A publication credit alone is not evidence of independent affiliations.
+        # Do not substitute credited institutions for empty provenance cells.
+        frame[_NETWORK_ELIGIBLE] = [
+            _network_institutions(network_names, credited)
+            for network_names, credited in zip(frame[_NETWORK_ELIGIBLE], frame["Institutions_Extracted"])
+        ]
 
     if "Countries_Extracted" not in frame.columns:
         frame["Countries_Extracted_List"] = [[] for _ in range(len(frame))]
-        warnings.append("Country lists were unavailable; EU filtering will yield no records.")
+        warnings.append("Country lists were unavailable; MCP and SCP filters will yield no records.")
     else:
         frame["Countries_Extracted_List"] = frame["Countries_Extracted"].apply(
             lambda values: list(dict.fromkeys(
@@ -116,25 +120,13 @@ def prepare_institutional_dataset(data: pd.DataFrame) -> tuple[pd.DataFrame, lis
     return frame, warnings
 
 
-def is_exclusively_eu(countries: list) -> bool:
-    clean = [
-        canonical for canonical in
-        (canonicalize_country_name(country) for country in ensure_list(countries))
-        if canonical
-    ]
-    return bool(clean) and all(country in EU27_COUNTRIES for country in clean)
-
-
 def _filter_analysis(frame: pd.DataFrame, analysis_name: str) -> pd.DataFrame:
-    if analysis_name not in ANALYSIS_CONFIGS:
+    publication_type = GLOBAL_INSTITUTIONAL_MODES.get(analysis_name)
+    if publication_type is None:
         raise ValueError(f"Unknown institutional analysis: {analysis_name}")
-    config = ANALYSIS_CONFIGS[analysis_name]
-    filtered = frame.copy()
-    if config["publication_type"] in {"MCP", "SCP"}:
-        filtered = filtered[filtered["Country_Classification"] == config["publication_type"]].copy()
-    if config["is_eu"]:
-        filtered = filtered[filtered["Countries_Extracted_List"].apply(is_exclusively_eu)].copy()
-    return filtered
+    if publication_type == "All":
+        return frame
+    return frame.loc[frame["Country_Classification"].eq(publication_type)].copy()
 
 
 def _institution_ranking(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -148,18 +140,26 @@ def _institution_ranking(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFram
     return ranking, exploded
 
 
+def _network_papers(frame: pd.DataFrame, max_institutions_per_paper: int):
+    """Yield each prepared paper's distinct network names, or None for an excluded consortium."""
+    # prepare_institutional_dataset has already deduplicated credited names
+    # and restricted explicit network evidence to that paper's credited names.
+    source = frame.get(_NETWORK_ELIGIBLE, frame["Institutions_Extracted"])
+    for names in source.array:
+        yield None if len(names) > max_institutions_per_paper else names
+
+
 def _collaboration_graph(frame: pd.DataFrame, max_institutions_per_paper: int):
     pair_counter: Counter = Counter()
     excluded = 0
     eligible = 0
-    for values in frame["Institutions_Extracted"]:
-        institutions = sorted(set(filter(None, (_clean_institution(v) for v in ensure_list(values)))))
-        if len(institutions) > int(max_institutions_per_paper):
+    for institutions in _network_papers(frame, int(max_institutions_per_paper)):
+        if institutions is None:
             excluded += 1
             continue
         if len(institutions) >= 2:
             eligible += 1
-            pair_counter.update(combinations(institutions, 2))
+            pair_counter.update(combinations(sorted(institutions), 2))
     graph = nx.Graph()
     rows = []
     for (first, second), weight in pair_counter.items():
@@ -212,21 +212,28 @@ def _configure_style():
     })
 
 
-def _top_institutions_figure(ranking: pd.DataFrame, analysis_name: str, total_articles: int):
+def _top_institutions_figure(
+    ranking: pd.DataFrame, analysis_name: str, total_articles: int, *,
+    cmap: str | mcolors.Colormap = "cividis", node_column: str = "Institution",
+):
     if ranking.empty:
         return None
     _configure_style()
     plot_data = ranking.head(10)
     figure, axis = plt.subplots(figsize=(10, 6))
     if sns is not None:
+        palette = cmap if isinstance(cmap, str) else cmap(np.linspace(0.15, 0.85, len(plot_data))).tolist()
         sns.barplot(
-            data=plot_data, x="Number_of_Publications", y="Institution",
-            hue="Institution", palette="cividis", legend=False, ax=axis,
+            data=plot_data, x="Number_of_Publications", y=node_column,
+            hue=node_column, palette=palette, legend=False, ax=axis,
         )
     else:  # pragma: no cover
-        colors = plt.cm.cividis(np.linspace(0, 0.9, len(plot_data)))
-        axis.barh(plot_data["Institution"], plot_data["Number_of_Publications"], color=colors)
+        color_map = plt.get_cmap(cmap)
+        colors = color_map(np.linspace(0, 0.9, len(plot_data)))
+        axis.barh(plot_data[node_column], plot_data["Number_of_Publications"], color=colors)
         axis.invert_yaxis()
+    if node_column != "Institution":
+        axis.set_yticks(axis.get_yticks(), plot_data["Institution"])
     axis.set_xlabel("Number of Publications")
     axis.set_ylabel("Institution")
     axis.set_title(
@@ -238,10 +245,15 @@ def _top_institutions_figure(ranking: pd.DataFrame, analysis_name: str, total_ar
     return figure
 
 
-def _network_figure(graph: nx.Graph, ranking: pd.DataFrame, top_n: int, analysis_name: str):
+def _network_figure(
+    graph: nx.Graph, ranking: pd.DataFrame, top_n: int, analysis_name: str, *,
+    cmap: str | mcolors.Colormap = "cividis", node_column: str = "Institution",
+    label_attribute: str | None = None, strong_edge_color: str = "#00204d",
+    map_edges: list[dict] | None = None,
+):
     if graph.number_of_nodes() == 0 or ranking.empty:
         return None, nx.Graph()
-    selected = [node for node in ranking.head(int(top_n))["Institution"] if node in graph]
+    selected = [node for node in ranking.head(int(top_n))[node_column] if node in graph]
     subgraph = graph.subgraph(selected).copy()
     subgraph.remove_nodes_from(list(nx.isolates(subgraph)))
     if subgraph.number_of_nodes() == 0:
@@ -253,7 +265,7 @@ def _network_figure(graph: nx.Graph, ranking: pd.DataFrame, top_n: int, analysis
     centrality = nx.degree_centrality(subgraph)
     minimum, maximum = min(centrality.values()), max(centrality.values())
     norm = mcolors.Normalize(vmin=minimum, vmax=max(minimum + 1e-9, maximum))
-    cmap = plt.cm.cividis
+    cmap = plt.get_cmap(cmap)
     node_colors = [cmap(norm(centrality[node])) for node in subgraph.nodes()]
     weighted_degree = dict(subgraph.degree(weight="weight"))
     node_sizes = [50 + np.sqrt(max(0, weighted_degree.get(node, 0))) * 40 for node in subgraph.nodes()]
@@ -262,23 +274,54 @@ def _network_figure(graph: nx.Graph, ranking: pd.DataFrame, top_n: int, analysis
     maximum_weight = max(weights) if weights else 1
     strong = [(u, v) for u, v, d in subgraph.edges(data=True) if d.get("weight", 1) > maximum_weight / 2]
     weak = [(u, v) for u, v, d in subgraph.edges(data=True) if d.get("weight", 1) <= maximum_weight / 2]
-    nx.draw_networkx_edges(subgraph, positions, edgelist=weak, width=0.5, edge_color="lightgray", alpha=0.6, ax=axis)
-    nx.draw_networkx_edges(subgraph, positions, edgelist=strong, width=1.5, edge_color="#00204d", alpha=0.7, ax=axis)
-    nx.draw_networkx_nodes(
+    weak_lines = nx.draw_networkx_edges(subgraph, positions, edgelist=weak, width=0.5, edge_color="lightgray", alpha=0.6, ax=axis)
+    strong_lines = nx.draw_networkx_edges(
+        subgraph, positions, edgelist=strong, width=1.5, edge_color=strong_edge_color, alpha=0.7, ax=axis,
+    )
+    node_markers = nx.draw_networkx_nodes(
         subgraph, positions, node_size=node_sizes, node_color=node_colors,
         alpha=0.9, edgecolors="black", linewidths=0.5, ax=axis,
     )
+    labels = {node: subgraph.nodes[node][label_attribute] if label_attribute else node for node in subgraph}
+    if map_edges is not None:
+        node_markers.set_gid("ct-network-nodes")
+        node_index = {node: index for index, node in enumerate(subgraph)}
+        # Each LineCollection becomes a single SVG group, with one path per
+        # drawn edge in edgelist order. Tag the original artists so hit targets
+        # follow the actual exported paths (including tight bounding boxes).
+        for kind, edges, lines in (("weak", weak, weak_lines), ("strong", strong, strong_lines)):
+            if not edges:
+                continue
+            group = f"ct-edges-{kind}"
+            lines.set_gid(group)
+            for index, (u, v) in enumerate(edges):
+                map_edges.append({
+                    "id": f"{kind}-{index}", "group": group, "index": index,
+                    "source": u, "target": v, "u": labels[u], "v": labels[v],
+                    "ui": node_index[u], "vi": node_index[v],
+                    "count": int(subgraph[u][v]["weight"]),
+                })
     if ADJUST_TEXT_AVAILABLE:
         texts = [axis.text(
-            positions[node][0], positions[node][1], node, fontsize=9, fontweight="bold",
+            positions[node][0], positions[node][1], labels[node], fontsize=9, fontweight="bold",
             bbox=dict(facecolor="white", alpha=0.7, edgecolor="none", pad=0.1),
         ) for node in subgraph.nodes()]
         adjust_text(texts, ax=axis, arrowprops=dict(arrowstyle="-", color="grey", lw=0.3, alpha=0.5))
     else:
-        nx.draw_networkx_labels(
-            subgraph, positions, font_size=9,
+        label_artists = nx.draw_networkx_labels(
+            subgraph, positions, labels=labels, font_size=9,
             bbox=dict(facecolor="white", alpha=0.7, edgecolor="none", pad=0.1), ax=axis,
         )
+        texts = [label_artists[node] for node in subgraph]
+    if map_edges is not None:
+        label_indices = {text: index for index, text in enumerate(texts)}
+        for text, index in label_indices.items():
+            text.set_gid(f"ct-label-{index}")
+        # adjustText uses either a FancyArrowPatch or an Annotation for a leader.
+        for artist in (*axis.patches, *axis.texts):
+            index = label_indices.get(getattr(getattr(artist, "arrow_patch", artist), "patchA", None))
+            if index is not None:
+                artist.set_gid(f"ct-leader-{index}")
 
     divider = make_axes_locatable(axis)
     color_axis = divider.append_axes("right", size="3%", pad=0.1)
@@ -287,24 +330,33 @@ def _network_figure(graph: nx.Graph, ranking: pd.DataFrame, top_n: int, analysis
     colorbar = figure.colorbar(mapper, cax=color_axis)
     colorbar.set_label("Node Centrality (Degree)", fontsize=12)
     legend = [
-        plt.Line2D([0], [0], marker="o", color="w", label="Node Size = Productivity (Pub. Count)",
+        plt.Line2D([0], [0], marker="o", color="w", label="Node size: weighted degree",
                    markersize=12, markerfacecolor="lightgrey", markeredgecolor="black", markeredgewidth=0.5),
         plt.Line2D([0], [0], marker="o", color="w", label="High Centrality", markersize=10,
                    markerfacecolor=cmap(1.0), markeredgecolor="black", markeredgewidth=0.5),
         plt.Line2D([0], [0], marker="o", color="w", label="Low Centrality", markersize=10,
                    markerfacecolor=cmap(0.1), markeredgecolor="black", markeredgewidth=0.5),
-        plt.Line2D([0], [0], color="#00204d", lw=2, label="Strong Collaboration", alpha=0.7),
+        plt.Line2D([0], [0], color=strong_edge_color, lw=2, label="Strong Collaboration", alpha=0.7),
         plt.Line2D([0], [0], color="lightgray", lw=1, label="Weak Collaboration", alpha=0.6),
     ]
-    axis.legend(handles=legend, loc="upper left", frameon=True, facecolor="white", framealpha=0.8,
-                fontsize=12, title="Legend", title_fontsize=13)
-    figure.suptitle(
+    network_legend = figure.legend(
+        handles=legend, loc="lower left", bbox_to_anchor=(0.015, 0.012), ncol=3,
+        frameon=True, facecolor="white", framealpha=0.8, fontsize=12,
+    )
+    title = figure.suptitle(
         f"Institutional Collaboration Network ({analysis_name})\n"
         f"(N={subgraph.number_of_nodes()} institutions, N={subgraph.number_of_edges()} links)",
         fontsize=20,
     )
+    if map_edges is not None:
+        title.set_gid("ct-network-title")
+        network_legend.set_gid("ct-network-legend")
+        color_axis.set_gid("ct-network-colorbar")
+        for index, kind in ((3, "strong"), (4, "weak")):
+            network_legend.legend_handles[index].set_gid(f"ct-legend-edge-{kind}-handle")
+            network_legend.get_texts()[index].set_gid(f"ct-legend-edge-{kind}-label")
     axis.set_axis_off()
-    figure.tight_layout(rect=[0, 0, 1, 0.95])
+    figure.tight_layout(rect=[0, 0.065, 1, 0.95])
     return figure, subgraph
 
 
@@ -313,7 +365,7 @@ def institutional_analysis(
     top_n_plot: int = 30, max_institutions_per_paper: int = 50,
     output_name: str | None = None,
 ) -> dict:
-    """Run one of the six Global/EU × All/MCP/SCP institutional analyses."""
+    """Run one of the three global All/MCP/SCP institutional analyses."""
     prepared, warnings = prepare_institutional_dataset(data)
     filtered = _filter_analysis(prepared, analysis_name)
     if filtered.empty:
@@ -326,11 +378,22 @@ def institutional_analysis(
     nodes, edges = _network_tables(graph, ranking)
     top = ranking.head(max(1, int(top_n_list))).copy()
     top_figure = _top_institutions_figure(top, output_name, len(filtered))
-    network_figure, subgraph = _network_figure(graph, top, max(2, int(top_n_plot)), output_name)
+    map_edges = [] if output_name == analysis_name else None
+    network_figure, subgraph = _network_figure(
+        graph, top, max(2, int(top_n_plot)), output_name, map_edges=map_edges,
+    )
     if excluded:
         warnings.append(
             f"Excluded {excluded:,} mega-consortium publications with more than "
             f"{int(max_institutions_per_paper)} institutions to prevent edge inflation."
+        )
+    if _NETWORK_ELIGIBLE in filtered and any(
+        len(network_names) < len(credited)
+        for network_names, credited in zip(filtered[_NETWORK_ELIGIBLE], filtered["Institutions_Extracted"])
+    ):
+        warnings.append(
+            "Some institutions in the publication rankings lack separate affiliation evidence. "
+            "They do not create collaboration links for those publications."
         )
     if graph.number_of_edges() == 0:
         warnings.append("No multi-institution collaboration pairs were available for this filtered corpus.")
@@ -353,6 +416,7 @@ def institutional_analysis(
             "network_edges": edges, "analysis_summary": summary,
         },
         "figures": figures, "full_graph": graph, "subgraph": subgraph,
+        **({"map_edges": map_edges} if map_edges is not None else {}),
         "warnings": list(dict.fromkeys(warnings)),
         "metadata": {
             "analysis_name": output_name, "filter_name": analysis_name, "articles": len(filtered),

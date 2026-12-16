@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 from typing import Iterable
 
+import numpy as np
 import pandas as pd
 
 from .io import INTERNAL_SOURCE_FILE_COLUMN
@@ -19,7 +20,7 @@ MAX_RASTER_SIDE_PX = 7200
 _RASTER_DPI_LIMIT = ContextVar("chronotome_raster_dpi_limit", default=None)
 _RASTER_SIDE_LIMIT = ContextVar("chronotome_raster_side_limit", default=MAX_RASTER_SIDE_PX)
 _LOGO_WATERMARK_ENABLED = ContextVar("chronotome_logo_watermark_enabled", default=True)
-_LIST_LIKE_TYPES = (list, dict, tuple, set)
+_LIST_LIKE_TYPES = (list, dict, tuple, set, np.ndarray)
 _DATABASE_EXPORT_ORDER = {"scopus": 0, "web of science": 1}
 
 
@@ -75,7 +76,7 @@ def _exportable_frame(data: pd.DataFrame) -> pd.DataFrame:
     Shallow copying is safe here because converted columns are replaced rather
     than edited in place.
     """
-    public_data = data.drop(columns=[INTERNAL_SOURCE_FILE_COLUMN], errors="ignore")
+    public_data = data.drop(columns=[INTERNAL_SOURCE_FILE_COLUMN]) if INTERNAL_SOURCE_FILE_COLUMN in data else data
     export = public_data.copy(deep=False)
     for column in public_data.columns:
         series = public_data[column]
@@ -95,6 +96,8 @@ def _exportable_frame(data: pd.DataFrame) -> pd.DataFrame:
 
 def _deterministic_json_value(value, *, column: str | None = None):
     """Convert containers to stable JSON-compatible values without mutating them."""
+    if isinstance(value, np.ndarray):
+        return _deterministic_json_value(value.tolist(), column=column)
     if isinstance(value, dict):
         return {
             str(key): _deterministic_json_value(item)
@@ -148,6 +151,11 @@ def dataframe_excel(data: pd.DataFrame, sheet_name="Chronotome") -> bytes:
     buffer = io.BytesIO()
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
         export.to_excel(writer, index=False, sheet_name=sheet_name[:31])
+        # Bibliographic text (including arbitrary uploaded headers) is never an Excel formula.
+        for row in writer.sheets[sheet_name[:31]].iter_rows():
+            for cell in row:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
     return buffer.getvalue()
 
 

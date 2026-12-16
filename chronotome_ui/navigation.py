@@ -2,90 +2,41 @@
 
 from __future__ import annotations
 
-import json
+from uuid import uuid4
 
 import streamlit as st
 import streamlit.components.v1 as components
 
 
 def navigate_to_page(page: str) -> None:
-    """Navigate to a workflow page without changing the current viewport."""
+    """Request the destination for a workflow button."""
     st.session_state["_chronotome_navigate_to"] = page
     st.rerun()
 
 
-def scroll_to_top(token: str | None = None) -> None:
-    """Reset Streamlit's hosted scroll containers and the browser viewport."""
-    token_json = json.dumps(str(token or "chronotome-scroll"))
+def scroll_to_top() -> None:
+    """Reset the app's scroll position once after rendering a different page."""
+    # Distinct srcdoc content forces a new iframe even on successive transitions.
     html = """
-        <script>
-        const chronotomeScrollToken = __CHRONOTOME_SCROLL_TOKEN__;
-        const collectScrollableElements = (doc) => {
-          const elements = Array.from(doc.querySelectorAll('*'));
-          return elements.filter((element) => {
-            try {
-              const style = doc.defaultView.getComputedStyle(element);
-              const overflowY = style.overflowY;
-              return (
-                element.scrollHeight > element.clientHeight &&
-                ['auto', 'scroll', 'overlay'].includes(overflowY)
-              );
-            } catch (error) {
-              return false;
-            }
-          });
-        };
+        <script data-chronotome-transition="__TRANSITION__">
+        const app = window.parent;
+        app.requestAnimationFrame(() => {
+          const frame = window.frameElement;
+          if (!frame?.isConnected) return;
+          frame.tabIndex = -1;
+          const doc = app.document;
+          const anchor = doc.getElementById("chronotome-page-top");
+          if (!anchor) return;
 
-        const scrollTarget = (target) => {
-          if (!target) return;
-          try {
-            if (typeof target.scrollTo === 'function') {
-              target.scrollTo({top: 0, left: 0, behavior: 'auto'});
-            } else {
-              target.scrollTop = 0;
-              target.scrollLeft = 0;
-            }
-          } catch (error) {}
-        };
-
-        const scrollTopNow = () => {
-          const windows = [window, window.parent, window.top].filter(Boolean);
-          const selectors = [
-            '#chronotome-page-top',
-            '[data-testid="stMainBlockContainer"]',
-            '[data-testid="stDecoration"]',
-            '[data-testid="stMain"]',
-            '[data-testid="stAppViewContainer"]',
-            '[data-testid="stVerticalBlock"]',
-            '[data-testid="stApp"]',
-            '.stMainBlockContainer',
-            '.block-container',
-            'section.main',
-            '.main',
-            'main'
-          ];
-
-          windows.forEach((targetWindow) => {
-            try {
-              const doc = targetWindow.document;
-              const anchor = doc.querySelector('#chronotome-page-top');
-              if (anchor && typeof anchor.scrollIntoView === 'function') {
-                anchor.scrollIntoView({block: 'start', inline: 'nearest', behavior: 'auto'});
-              }
-              const targets = new Set([
-                targetWindow,
-                doc.scrollingElement,
-                doc.documentElement,
-                doc.body,
-                ...selectors.flatMap((selector) => Array.from(doc.querySelectorAll(selector))),
-                ...collectScrollableElements(doc)
-              ]);
-              targets.forEach(scrollTarget);
-            } catch (error) {}
-          });
-        };
-
-        scrollTopNow();
+          // Start at the main page's ancestors, not the sidebar or embedded plots.
+          for (let el = anchor.parentElement; el; el = el.parentElement) {
+            if (el.scrollTop) el.scrollTop = 0;
+          }
+          if (doc.scrollingElement) doc.scrollingElement.scrollTop = 0;
+        });
         </script>
-        """.replace("__CHRONOTOME_SCROLL_TOKEN__", token_json)
-    components.html(html, height=1, width=1)
+        """.replace("__TRANSITION__", uuid4().hex)
+    if hasattr(st, "iframe"):
+        st.iframe(html, height=1, width=1)
+    else:
+        components.html(html, height=1, width=1)

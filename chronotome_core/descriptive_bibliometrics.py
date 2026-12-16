@@ -51,6 +51,36 @@ def dataframe_memory_audit(data: pd.DataFrame) -> pd.DataFrame:
     }])
 
 
+def has_citation_counts(data: pd.DataFrame) -> bool:
+    """A reported zero is an observation; an entirely absent citation series is not."""
+    return "Cited by" in data and bool(pd.to_numeric(data["Cited by"], errors="coerce").notna().any())
+
+
+def citation_coverage_label(citations: pd.Series) -> str:
+    """Report the observed denominator alongside the full number of papers."""
+    observed, total = int(citations.count()), len(citations)
+    return f"{observed / total:.1%} ({observed:,} of {total:,})" if total else "Unavailable"
+
+
+def citation_coverage_table(data: pd.DataFrame) -> pd.DataFrame:
+    """Numeric denominators for report exports, including independent ranking downloads."""
+    observed = int(pd.to_numeric(data["Cited by"], errors="coerce").count()) if "Cited by" in data else 0
+    return pd.DataFrame([{
+        "Papers": len(data), "Papers_with_Citation_Data": observed,
+        "Citation_Coverage_pct": round(100 * observed / len(data), 1) if len(data) else np.nan,
+    }])
+
+
+def add_citation_coverage(groups: pd.DataFrame, total_column: str) -> None:
+    """Distinguish empty citation sums from measured zero in grouped results."""
+    observed = groups["Papers_with_Citation_Data"]
+    total = groups[total_column]
+    groups["Citation_Coverage_pct"] = (100 * observed / total.where(total > 0)).round(1)
+    for column in ("Total_Citations", "Avg_MNCS"):
+        if column in groups:
+            groups[column] = groups[column].where(observed > 0)
+
+
 def corpus_characteristics(data: pd.DataFrame) -> tuple[dict, pd.DataFrame, list[str]]:
     """Compute notebook metrics for temporal coverage, growth, age, and impact."""
     warnings = []
@@ -84,8 +114,11 @@ def corpus_characteristics(data: pd.DataFrame) -> tuple[dict, pd.DataFrame, list
         warnings.append("Publication Year is unavailable; temporal metrics were skipped.")
     if "Source Title" in data:
         metrics["Unique Sources"] = data["Source Title"].nunique()
-    if "Cited by" in data:
-        metrics["Avg. Citations per Doc"] = pd.to_numeric(data["Cited by"], errors="coerce").fillna(0).mean()
+    citations = pd.to_numeric(data["Cited by"], errors="coerce") if "Cited by" in data else pd.Series(
+        np.nan, index=data.index
+    )
+    metrics["Citation coverage"] = citation_coverage_label(citations)
+    metrics["Avg. Citations per Doc"] = citations.mean() if citations.notna().any() else np.nan
     if "Cited Reference Count" in data:
         metrics["Total References (Intellectual Base)"] = pd.to_numeric(
             data["Cited Reference Count"], errors="coerce"
@@ -100,6 +133,8 @@ def corpus_characteristics(data: pd.DataFrame) -> tuple[dict, pd.DataFrame, list
 
     table = pd.DataFrame(metrics.items(), columns=["Metric", "Value"])
     table["Value"] = table["Value"].apply(format_value)
+    if pd.isna(metrics["Avg. Citations per Doc"]):
+        table.loc[table["Metric"] == "Avg. Citations per Doc", "Value"] = "Unavailable"
     return metrics, table, warnings
 
 
@@ -239,6 +274,7 @@ def author_analysis(data: pd.DataFrame, top_n=10):
         return pd.DataFrame(), None, None, ["No suitable author column was found; author analysis was skipped."], source_counts
     work = data.copy()
     work["Selected Author Names"] = selected_authors
+    work["Cited by"] = pd.to_numeric(work.get("Cited by"), errors="coerce")
     if "MNCS" not in work:
         work["MNCS"] = np.nan
         warnings.append("MNCS was missing; the author impact panel may be empty.")
@@ -255,7 +291,9 @@ def author_analysis(data: pd.DataFrame, top_n=10):
     author_stats = exploded.groupby("Authors_Split").agg(
         Total_Papers=("Authors_Split", "size"), Total_Citations=("Cited by", "sum"),
         Fractional_Credit=("fractional_credit", "sum"), Avg_MNCS=("MNCS", "mean"),
+        Papers_with_Citation_Data=("Cited by", "count"),
     ).reset_index().rename(columns={"Authors_Split": "Author"})
+    add_citation_coverage(author_stats, "Total_Papers")
     total_authors = len(author_stats)
     if author_stats.empty:
         return author_stats, None, None, warnings + ["No non-empty author names were found."], source_counts
@@ -390,7 +428,8 @@ def citation_dynamics_analysis(data: pd.DataFrame, cutoff_year=None):
     work["Cited by"] = pd.to_numeric(work["Cited by"], errors="coerce")
     work = work.dropna(subset=["Publication Year"])
     citations = work.groupby("Publication Year").agg(
-        MeanTotalCitations=("Cited by", "mean"), N=("Publication Year", "size")
+        MeanTotalCitations=("Cited by", "mean"), N=("Publication Year", "size"),
+        Papers_with_Citation_Data=("Cited by", "count"),
     ).reset_index()
     if citations.empty:
         return citations, None, ["No valid publication years were available for citation dynamics."]
@@ -399,6 +438,8 @@ def citation_dynamics_analysis(data: pd.DataFrame, cutoff_year=None):
         citations, on="Publication Year", how="left"
     )
     citations["N"] = citations["N"].fillna(0)
+    citations["Papers_with_Citation_Data"] = citations["Papers_with_Citation_Data"].fillna(0).astype(int)
+    add_citation_coverage(citations, "N")
     # Matplotlib cannot coerce pandas' nullable ``pd.NA`` scalar to float.
     # Keep missing citation means analytically undefined, but expose them to
     # plotting code as ordinary IEEE NaN values.
@@ -416,7 +457,7 @@ def citation_dynamics_analysis(data: pd.DataFrame, cutoff_year=None):
         )
         return citations, None, warnings
     fig, ax1 = plt.subplots(figsize=(12, 7))
-    total_documents = int(citations["N"].sum())
+    total_documents = int(citations["Papers_with_Citation_Data"].sum())
     ax1.set_title(
         f"Citation Lifecycle: Accumulated Prestige vs. Impact Velocity ($N={total_documents}$ Articles)",
         fontsize=14, fontweight="bold", pad=20,
@@ -446,9 +487,11 @@ def citation_dynamics_analysis(data: pd.DataFrame, cutoff_year=None):
     return citations, fig, warnings
 
 
-def calculate_local_h_index(citations) -> int:
+def calculate_local_h_index(citations) -> int | float:
     """Calculate the notebook's local source h-index."""
-    sorted_citations = sorted(pd.to_numeric(pd.Series(citations), errors="coerce").fillna(0), reverse=True)
+    sorted_citations = sorted(pd.to_numeric(pd.Series(citations), errors="coerce").dropna(), reverse=True)
+    if not sorted_citations:
+        return np.nan
     h = 0
     for index, citation in enumerate(sorted_citations, 1):
         if citation >= index:
@@ -458,9 +501,11 @@ def calculate_local_h_index(citations) -> int:
     return h
 
 
-def calculate_local_g_index(citations) -> int:
+def calculate_local_g_index(citations) -> int | float:
     """Calculate the notebook's local source g-index."""
-    sorted_citations = sorted(pd.to_numeric(pd.Series(citations), errors="coerce").fillna(0), reverse=True)
+    sorted_citations = sorted(pd.to_numeric(pd.Series(citations), errors="coerce").dropna(), reverse=True)
+    if not sorted_citations:
+        return np.nan
     g, cumulative = 0, 0
     for index, citation in enumerate(sorted_citations, 1):
         cumulative += citation
@@ -487,9 +532,19 @@ def format_journal_title(title_str) -> str:
     return " ".join(formatted)
 
 
+def _source_positions(ax, rows):
+    """Keep distinct journals on separate rows even if their shortened titles match."""
+    positions = np.arange(len(rows))
+    ax.set_yticks(positions, rows["Source_Display"].tolist(), parse_math=False)
+    # The per-chart editor can wrap full titles without rerunning the analysis.
+    ax.yaxis._chronotome_full_labels = tuple(rows["OriginalTitle"])
+    return positions
+
+
 def _create_top_source_panel(ax, data, column, title, xlabel, is_float=False):
     plot_data = data.sort_values(by=column, ascending=True)
-    bars = ax.barh(plot_data["Source_Display"], plot_data[column], color="#333333")
+    positions = _source_positions(ax, plot_data)
+    bars = ax.barh(positions, plot_data[column], color="#333333")
     ax.set_title(title, fontweight="bold", fontsize=11)
     ax.set_xlabel(xlabel, fontsize=10)
     max_value = plot_data[column].max()
@@ -505,8 +560,8 @@ def _create_top_source_panel(ax, data, column, title, xlabel, is_float=False):
         ax.xaxis.set_major_locator(MaxNLocator(integer=True))
 
 
-def source_impact_analysis(data: pd.DataFrame, min_papers=5, max_length=30):
-    """Compute local source metrics and reproduce both journal figures."""
+def source_impact_analysis(data: pd.DataFrame, min_papers=5, max_length=30, *, metrics_only=False):
+    """Compute local source metrics, optionally omitting the standalone journal report."""
     warnings = []
     if "Source Title" not in data:
         return data.copy(), {}, {}, ["Source Title is unavailable; source impact analysis was skipped."]
@@ -517,12 +572,12 @@ def source_impact_analysis(data: pd.DataFrame, min_papers=5, max_length=30):
     if "MNCS" not in work:
         work["MNCS"] = np.nan
         warnings.append("MNCS was missing; source efficiency metrics may be empty.")
-    required = ["Source_Key", "Publication Year", "Cited by", "Source Title"]
+    required = ["Source_Key", "Publication Year", "Source Title"]
     if not all(column in work for column in required):
         return work, {}, {}, warnings + ["Required source-analysis columns are missing."]
     clean = work.dropna(subset=["Source Title", "Publication Year"]).copy()
     clean["Publication Year"] = pd.to_numeric(clean["Publication Year"], errors="coerce")
-    clean["Cited by"] = pd.to_numeric(clean["Cited by"], errors="coerce").fillna(0)
+    clean["Cited by"] = pd.to_numeric(clean.get("Cited by"), errors="coerce")
     clean = clean.dropna(subset=["Publication Year"])
     if clean.empty:
         return work, {}, {}, warnings + ["No source records with valid publication years were available."]
@@ -535,7 +590,9 @@ def source_impact_analysis(data: pd.DataFrame, min_papers=5, max_length=30):
         Number_of_Publications=("Source_Key", "size"),
         Avg_MNCS=("MNCS", "mean"),
         First_Publication_Year=("Publication Year", "min"),
+        Papers_with_Citation_Data=("Cited by", "count"),
     ).reset_index()
+    add_citation_coverage(source_stats, "Number_of_Publications")
     source_stats["OriginalTitle"] = source_stats["OriginalTitle"].apply(format_journal_title)
     source_stats["Years_Active"] = source_stats["First_Publication_Year"].apply(
         lambda year: max(1, current_year - int(year) + 1)
@@ -546,11 +603,22 @@ def source_impact_analysis(data: pd.DataFrame, min_papers=5, max_length=30):
     )
     title_map = source_stats.set_index("Source_Key")["OriginalTitle"]
     work["OriginalTitle"] = work["Source_Key"].map(title_map)
+    if metrics_only:
+        return work, {"all_sources_ranked": source_stats}, {}, warnings
+    volume = source_stats.sort_values("Number_of_Publications", ascending=False).head(10).copy()
+    observed = source_stats[source_stats["Papers_with_Citation_Data"] > 0]
+    if observed.empty:
+        figure, axis = plt.subplots(figsize=(10, 6))
+        _create_top_source_panel(axis, volume, "Number_of_Publications",
+                                 "Most Productive Sources", "Total Publications")
+        figure.tight_layout()
+        return (work, {"all_sources_ranked": source_stats, "top_sources_by_volume": volume},
+                {"composite_top_sources_descriptive": figure}, warnings)
     rankings = {
-        "top_sources_by_volume": source_stats.sort_values("Number_of_Publications", ascending=False).head(10).copy(),
-        "top_sources_by_h_index": source_stats.sort_values("h_index", ascending=False).head(10).copy(),
-        "top_sources_by_g_index": source_stats.sort_values("g_index", ascending=False).head(10).copy(),
-        "top_sources_by_m_index": source_stats.sort_values("m_index", ascending=False).head(10).copy(),
+        "top_sources_by_volume": volume,
+        "top_sources_by_h_index": observed.sort_values("h_index", ascending=False).head(10).copy(),
+        "top_sources_by_g_index": observed.sort_values("g_index", ascending=False).head(10).copy(),
+        "top_sources_by_m_index": observed.sort_values("m_index", ascending=False).head(10).copy(),
     }
 
     figure_descriptive, axes = plt.subplots(2, 2, figsize=(20, 12))
@@ -579,7 +647,8 @@ def source_impact_analysis(data: pd.DataFrame, min_papers=5, max_length=30):
     if not top_impact.empty:
         figure_impact, (ax1, ax2) = plt.subplots(1, 2, figsize=(16, 6), sharey=True)
         plot_impact = top_impact.sort_values("Avg_MNCS", ascending=True)
-        ax1.barh(plot_impact["Source_Display"], plot_impact["h_index"], color="#333333")
+        positions = _source_positions(ax1, plot_impact)
+        ax1.barh(positions, plot_impact["h_index"], color="#333333")
         ax1.set_xlabel("Local H-Index (Corpus Specific)")
         ax1.set_title("Accumulated Prestige (Local H-Index)", fontweight="bold")
         ax1.grid(axis="x", linestyle="--", alpha=0.5)
@@ -587,9 +656,9 @@ def source_impact_analysis(data: pd.DataFrame, min_papers=5, max_length=30):
         for index, value in enumerate(plot_impact["h_index"]):
             ax1.text(value + 0.1, index, str(value), color="black", va="center", fontweight="bold", fontsize=9)
         cividis_blue = plt.cm.cividis(0.0)
-        ax2.hlines(y=plot_impact["Source_Display"], xmin=0, xmax=plot_impact["Avg_MNCS"],
+        ax2.hlines(y=positions, xmin=0, xmax=plot_impact["Avg_MNCS"],
                    color="gray", alpha=0.5, linewidth=1)
-        ax2.plot(plot_impact["Avg_MNCS"], plot_impact["Source_Display"], "o",
+        ax2.plot(plot_impact["Avg_MNCS"], positions, "o",
                  markersize=9, color=cividis_blue)
         ax2.axvline(x=1.0, color="black", linestyle="--", linewidth=1.2)
         ax2.text(1.05, 0.02, "Same-year corpus baseline (1.0)", transform=ax2.get_xaxis_transform(),
@@ -662,6 +731,7 @@ def run_descriptive_bibliometrics(
         "metrics": metrics,
         "tables": {
             "main_information_summary": main_information,
+            "citation_coverage": citation_coverage_table(enriched),
             "mncs_yearly_baselines": mncs_baselines,
             "mncs_audit": mncs_audit_table(enriched),
             "document_type_summary": document_types,

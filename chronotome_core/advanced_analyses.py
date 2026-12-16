@@ -22,10 +22,22 @@ except ImportError:
     adjust_text = None
 
 from .descriptive_bibliometrics import (
-    calculate_local_h_index, configure_publication_style, normalize_doc_type,
+    add_citation_coverage, calculate_local_h_index, citation_coverage_label, citation_coverage_table,
+    configure_publication_style, normalize_doc_type,
     source_impact_analysis,
 )
 from .preprocessing import author_source_counts, select_author_text
+
+
+ADVANCED_ANALYSES = {
+    "summary": "Dataset summary",
+    "articles": "Most-cited papers",
+    "authors": "Author impact",
+    "bradford": "Bradford’s law",
+    "hot": "Recent highly cited papers",
+    "team": "Team size and citation impact",
+    "landscape": "Journal landscape",
+}
 
 
 def safe_author_split(value) -> list[str]:
@@ -50,7 +62,7 @@ def _author_impact(data: pd.DataFrame) -> tuple[pd.DataFrame, dict, list[str]]:
         ]
     work = pd.DataFrame({"Selected Author Names": selected, "Cited by": data["Cited by"]})
     work = work.dropna(subset=["Selected Author Names"]).copy()
-    work["Cited by"] = pd.to_numeric(work["Cited by"], errors="coerce").fillna(0)
+    work["Cited by"] = pd.to_numeric(work["Cited by"], errors="coerce")
     work["Author"] = work["Selected Author Names"].apply(safe_author_split)
     exploded = work.explode("Author")
     exploded = exploded[exploded["Author"].astype(str).str.strip() != ""]
@@ -58,11 +70,13 @@ def _author_impact(data: pd.DataFrame) -> tuple[pd.DataFrame, dict, list[str]]:
         Total_Papers=("Author", "size"),
         Total_Citations=("Cited by", "sum"),
         h_index=("Cited by", calculate_local_h_index),
+        Papers_with_Citation_Data=("Cited by", "count"),
     ).reset_index()
+    add_citation_coverage(stats, "Total_Papers")
     stats = stats.sort_values(
         ["h_index", "Total_Citations", "Total_Papers"], ascending=False
     ).reset_index(drop=True)
-    stats.insert(0, "Rank", np.arange(1, len(stats) + 1))
+    stats.insert(0, "Rank", pd.Series(range(1, len(stats) + 1), dtype="Int64").where(stats["h_index"].notna()))
     return stats, source_counts, warnings
 
 
@@ -90,16 +104,20 @@ def _final_summary(
         summary["Journals/Sources"] = data["Source Title"].nunique()
     if "Keywords Plus" in data:
         summary["Keywords Plus (ID)"] = _unique_terms(data["Keywords Plus"])
+    if "Scopus Indexed Keywords" in data:
+        summary["Scopus Indexed Keywords"] = _unique_terms(data["Scopus Indexed Keywords"])
     if "Author Keywords" in data:
         summary["Author Keywords (DE)"] = _unique_terms(data["Author Keywords"])
-    if "Cited Reference Count" in data:
+    if "Cited Reference Count" in data and data["Cited Reference Count"].notna().any():
         summary["Total References"] = pd.to_numeric(
             data["Cited Reference Count"], errors="coerce"
         ).fillna(0).sum()
     if "Cited by" in data:
-        citations = pd.to_numeric(data["Cited by"], errors="coerce").fillna(0)
-        summary["Average Citations per Doc"] = citations.mean()
-        summary["Total Citations"] = citations.sum()
+        citations = pd.to_numeric(data["Cited by"], errors="coerce")
+        summary["Citation coverage"] = citation_coverage_label(citations)
+        if citations.notna().any():
+            summary["Average Citations per Doc"] = citations.mean()
+            summary["Total Citations"] = citations.sum()
     if not author_stats.empty:
         summary["Authors"] = len(author_stats)
     selected_authors = select_author_text(data)
@@ -146,7 +164,8 @@ def _article_rankings(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         return pd.DataFrame(), pd.DataFrame()
     work = data.copy()
     work["Selected Author Names"] = select_author_text(work)
-    work["Cited by"] = pd.to_numeric(work["Cited by"], errors="coerce").fillna(0)
+    work["Cited by"] = pd.to_numeric(work["Cited by"], errors="coerce")
+    work = work.dropna(subset=["Cited by"])
     columns = [column for column in [
         "Title", "Authors", "Author Full Names", "Selected Author Names",
         "Publication Year", "Cited by", "DOI",
@@ -227,10 +246,13 @@ def _hot_papers(data: pd.DataFrame):
     work = data.copy()
     work["Selected Author Names"] = select_author_text(work)
     work["Publication Year"] = pd.to_numeric(work["Publication Year"], errors="coerce")
-    work["Cited by"] = pd.to_numeric(work["Cited by"], errors="coerce").fillna(0)
+    work["Cited by"] = pd.to_numeric(work["Cited by"], errors="coerce")
     recent = work[work["Publication Year"] >= recent_year].sort_values("Cited by", ascending=False).copy()
     if recent.empty:
         return recent, recent, recent_year, [f"No articles were published since {recent_year}."]
+    recent = recent.dropna(subset=["Cited by"])
+    if recent.empty:
+        return recent, recent, recent_year, ["No recent papers have reported citation counts."]
     recent["First Author"] = recent["Selected Author Names"].apply(
         lambda value: safe_author_split(value)[0] if safe_author_split(value) else "N/A"
     )
@@ -253,14 +275,19 @@ def _team_science(data: pd.DataFrame):
     work["Selected Author Names"] = select_author_text(work)
     if work["Selected Author Names"].dropna().empty:
         return pd.DataFrame(), None, ["No author names were available for team-size analysis."]
-    work["Cited by"] = pd.to_numeric(work["Cited by"], errors="coerce").fillna(0)
+    work["Cited by"] = pd.to_numeric(work["Cited by"], errors="coerce")
     work["Author_Count"] = work["Selected Author Names"].apply(safe_author_split).apply(len)
     work = work[work["Author_Count"] > 0].copy()
     work["Team_Size_Category"] = work["Author_Count"].apply(lambda count: str(count) if count < 6 else "6+")
     category_order = ["1", "2", "3", "4", "5", "6+"]
     summary = work.groupby("Team_Size_Category")["Cited by"].agg(
-        Average_Citations="mean", Number_of_Articles="count"
+        Average_Citations="mean", Number_of_Articles="size", Papers_with_Citation_Data="count"
     ).reindex(category_order).reset_index()
+    add_citation_coverage(summary, "Number_of_Articles")
+    summary["Average_Citations"] = summary["Average_Citations"].astype(float)
+    observed = int(work["Cited by"].count())
+    if not observed:
+        return summary, None, ["No papers with author names have reported citation counts."]
     fig, ax = plt.subplots(figsize=(10, 6))
     if sns is not None:
         sns.barplot(
@@ -273,7 +300,7 @@ def _team_science(data: pd.DataFrame):
         ax.bar(summary["Team_Size_Category"], summary["Average_Citations"],
                color=colors, edgecolor="black", linewidth=0.5)
     ax.set_title(
-        f"Impact of Team Size on Citation Performance\n(Analysis of $N={len(work)}$ Articles)",
+        f"Impact of Team Size on Citation Performance\n(Analysis of $N={observed}$ Articles)",
         fontsize=14, fontweight="bold", pad=15,
     )
     ax.set_xlabel("Number of Authors per Article", fontsize=11)
@@ -294,12 +321,13 @@ def _team_science(data: pd.DataFrame):
 def _journal_landscape(source_stats: pd.DataFrame):
     if source_stats.empty:
         return pd.DataFrame(), None, ["Source metrics were unavailable for the journal landscape."]
-    plot_data = source_stats[source_stats["Number_of_Publications"] > 0].copy()
-    plot_data["Avg_Citations"] = (
-        plot_data["Total_Citations"] / plot_data["Number_of_Publications"]
-    )
-    if plot_data.empty or not (plot_data["Avg_Citations"] > 0).any():
-        return plot_data, None, ["Positive source citation averages are required for the log-scale landscape."]
+    landscape = source_stats[source_stats["Number_of_Publications"] > 0].copy()
+    observed = landscape["Papers_with_Citation_Data"]
+    landscape["Avg_Citations"] = landscape["Total_Citations"] / observed.where(observed > 0)
+    # Retain missing and zero averages in the table; neither has a position on a log axis.
+    plot_data = landscape[landscape["Avg_Citations"] > 0]
+    if plot_data.empty:
+        return landscape, None, ["Positive source citation averages are required for the log-scale landscape."]
     fig, ax = plt.subplots(figsize=(12, 8))
     scatter = ax.scatter(
         plot_data["Number_of_Publications"], plot_data["Avg_Citations"],
@@ -330,39 +358,46 @@ def _journal_landscape(source_stats: pd.DataFrame):
     ax.spines[["top", "right"]].set_visible(False)
     ax.grid(True, linestyle="--", alpha=0.3, which="both")
     fig.tight_layout()
-    return plot_data, fig, []
+    return landscape, fig, []
 
 
 def run_advanced_bibliometric_analysis(data: pd.DataFrame, analyses=None) -> dict:
     """Run only the requested final-summary or advanced-analysis components."""
     if data is None or data.empty:
         raise ValueError("The advanced-analysis dataset is empty.")
-    available = {"summary", "articles", "authors", "bradford", "hot", "team", "landscape"}
-    selected = set(analyses or available)
-    unknown = selected - available
+    selected = set(ADVANCED_ANALYSES if analyses is None else analyses)
+    if not selected:
+        raise ValueError("Select at least one advanced analysis.")
+    unknown = selected.difference(ADVANCED_ANALYSES)
     if unknown:
         raise ValueError("Unknown advanced analyses: " + ", ".join(sorted(unknown)))
     configure_publication_style()
     enriched = data.copy()
     if "Cited by" not in enriched:
-        enriched["Cited by"] = 0
-    enriched["Cited by"] = pd.to_numeric(enriched["Cited by"], errors="coerce").fillna(0)
+        enriched["Cited by"] = np.nan
+    enriched["Cited by"] = pd.to_numeric(enriched["Cited by"], errors="coerce")
+    has_citations = enriched["Cited by"].notna().any()
     tables: dict[str, pd.DataFrame] = {}
     figures: dict = {}
     warnings: list[str] = []
+    if not has_citations and selected.difference({"summary", "bradford"}):
+        selected.intersection_update({"summary", "bradford"})
+        if not selected:
+            raise ValueError("The selected reports require citation counts. None were supplied.")
+        warnings.append("Citation impact reports were skipped because no citation counts were supplied.")
+    if enriched["Cited by"].isna().any():
+        tables["citation_coverage"] = citation_coverage_table(enriched)
     author_sources: dict = {}
     recent_year = datetime.now().year - 3
 
     source_stats = pd.DataFrame()
     if selected & {"summary", "bradford", "hot", "landscape"}:
-        enriched, source_tables, source_figures, source_warnings = source_impact_analysis(enriched)
-        for figure in source_figures.values():
-            plt.close(figure)
+        enriched, source_tables, _, source_warnings = source_impact_analysis(enriched, metrics_only=True)
         source_stats = source_tables.get("all_sources_ranked", pd.DataFrame())
         warnings.extend(source_warnings)
 
     author_stats = pd.DataFrame()
-    if selected & {"summary", "authors"}:
+    if has_citations and selected & {"summary", "authors"}:
         author_stats, author_sources, author_warnings = _author_impact(enriched)
         warnings.extend(author_warnings)
         tables["author_name_source_audit"] = pd.DataFrame(
@@ -384,9 +419,10 @@ def run_advanced_bibliometric_analysis(data: pd.DataFrame, analyses=None) -> dic
             "top_10_most_cited_articles": top_articles,
         })
     if "authors" in selected:
+        ranked_authors = author_stats.dropna(subset=["h_index"])
         tables.update({
-            "all_authors_ranked_by_impact": author_stats,
-            "top_10_authors_by_impact": author_stats.head(10),
+            "all_authors_ranked_by_impact": ranked_authors,
+            "top_10_authors_by_impact": ranked_authors.head(10),
         })
     if "bradford" in selected:
         bradford, zones, figure, component_warnings = _bradford_analysis(source_stats)

@@ -111,6 +111,28 @@ def _fallback_adjust_text(texts, ax, iterations=80):
             break
 
 
+_NO_CITATIONS = "No citation counts are available. Country citation rankings and impact plots were skipped."
+
+
+def _country_impact(collaboration: pd.DataFrame, exploded: pd.DataFrame, country: str) -> pd.DataFrame:
+    """Keep all country appearances, but distinguish missing counts from observed zeros."""
+    grouped = exploded.groupby(country, sort=False)
+    impact = grouped.agg(**{
+        "MNCS": ("MNCS", "mean"),
+        "Papers with citation data": ("Cited by", "count"),
+        "Papers with MNCS": ("MNCS", "count"),
+    })
+    impact["Total_Citations"] = grouped["Cited by"].sum(min_count=1)
+    impact.index.name = "Country"
+    stats = collaboration.drop(columns=impact.columns, errors="ignore").join(impact, on="Country")
+    for column in ("Papers with citation data", "Papers with MNCS"):
+        stats[column] = stats[column].fillna(0).astype(int)
+    stats["Citation coverage (%)"] = (
+        100 * stats["Papers with citation data"] / stats["Articles"].replace(0, np.nan)
+    ).round(2)
+    return stats
+
+
 def advanced_country_analysis(
     data: pd.DataFrame,
     collaboration: pd.DataFrame,
@@ -127,39 +149,28 @@ def advanced_country_analysis(
     if "Cited by" not in frame:
         frame["Cited by"] = np.nan
     frame["Cited by"] = pd.to_numeric(frame["Cited by"], errors="coerce")
-    if "MNCS" not in frame or "MNCS_Defined" not in frame:
+    has_citations = frame["Cited by"].notna().any()
+    if not has_citations or "MNCS" not in frame or "MNCS_Defined" not in frame:
         frame, yearly, mncs_warnings = add_internal_mncs(frame)
         warnings.extend(mncs_warnings)
     else:
-        frame["MNCS"] = pd.to_numeric(frame["MNCS"], errors="coerce")
+        frame["MNCS"] = pd.to_numeric(frame["MNCS"], errors="coerce").where(
+            frame["Cited by"].notna() & frame["MNCS_Defined"]
+        )
         yearly = pd.DataFrame(columns=[
             "Publication Year", "Reference Set Size", "Average Citations (Baseline)",
             "Median Citations", "Total Citations", "Zero-mean reference year",
         ])
-    normalized = frame.copy()
-
-    normalized["Countries_List"] = normalized["Countries_Extracted"].apply(ensure_country_list)
-    normalized_exploded = normalized.explode("Countries_List").rename(columns={"Countries_List": "Country"})
-    normalized_exploded = normalized_exploded.dropna(subset=["Country"])
-    normalized_exploded["Country"] = normalized_exploded["Country"].astype(str).str.strip()
-    normalized_exploded = normalized_exploded[normalized_exploded["Country"] != ""]
-
-    impact = (
-        normalized_exploded.groupby("Country")
-        .agg(MNCS=("MNCS", "mean"), Total_Citations=("Cited by", "sum"))
-        .reset_index()
-    )
-    country_stats = collaboration.merge(impact, on="Country", how="left", suffixes=("", "_Advanced"))
-    for column in ("MNCS", "Total_Citations"):
-        advanced_column = f"{column}_Advanced"
-        if advanced_column in country_stats.columns:
-            country_stats[column] = country_stats[advanced_column]
-            country_stats = country_stats.drop(columns=[advanced_column])
-    if "MNCS" not in country_stats:
-        country_stats["MNCS"] = np.nan
-    country_stats["Total_Citations"] = country_stats.get("Total_Citations", 0).fillna(0).astype(int)
+    countries = frame["Countries_Extracted"].apply(ensure_country_list)
+    appearances = frame[["Cited by", "MNCS"]].assign(Country=countries).explode("Country")
+    if collaboration["Country"].eq("Unknown").any():
+        appearances["Country"] = appearances["Country"].fillna("Unknown")
+    country_stats = _country_impact(collaboration, appearances, "Country")
+    has_citations = country_stats["Total_Citations"].notna().any()
+    if not has_citations:
+        warnings.append(_NO_CITATIONS)
     country_stats["Total_Articles"] = country_stats["Articles"]
-    total_countries = len(country_stats)
+    total_countries = country_stats["Total_Citations"].count()
 
     figures: dict = {}
     tables: dict[str, pd.DataFrame] = {
@@ -168,7 +179,7 @@ def advanced_country_analysis(
     }
 
     # Plot A: citation distribution, retaining exact notebook dimensions and Cividis range.
-    top_cited = country_stats.sort_values("Total_Citations", ascending=False).head(
+    top_cited = country_stats.dropna(subset=["Total_Citations"]).sort_values("Total_Citations", ascending=False).head(
         max(1, int(citation_top_n))
     )
     top_cited_plot = top_cited.sort_values("Total_Citations", ascending=True)
@@ -197,9 +208,9 @@ def advanced_country_analysis(
     eligible_matrix_data = country_stats[
         country_stats["Total_Articles"] >= max(1, int(min_publications))
     ].copy()
-    matrix_data = eligible_matrix_data.dropna(subset=["MNCS"]).copy()
+    matrix_data = eligible_matrix_data.dropna(subset=["MNCS", "Total_Citations"]).copy()
     tables["country_performance_matrix_data"] = matrix_data
-    if matrix_data.empty:
+    if matrix_data.empty and has_citations:
         if eligible_matrix_data.empty:
             warnings.append(
                 f"No country met the minimum of {int(min_publications)} articles; the performance matrix was skipped."
@@ -208,9 +219,9 @@ def advanced_country_analysis(
             warnings.append(
                 "MNCS is undefined for every eligible country; the performance matrix was skipped."
             )
-    else:
+    elif not matrix_data.empty:
         fig_b, ax = plt.subplots(figsize=(12, 9))
-        citations = matrix_data["Total_Citations"].fillna(0).clip(lower=0).astype(float)
+        citations = matrix_data["Total_Citations"].clip(lower=0).astype(float)
         citation_sqrt = np.sqrt(citations + 1)
         maximum_sqrt = citation_sqrt.max()
         sizes = 40 + (citation_sqrt / maximum_sqrt) * (1400 - 40) if maximum_sqrt else np.full(len(citations), 40)
@@ -275,7 +286,7 @@ def advanced_country_analysis(
 
     # Plot C: weighted international collaboration network.
     graph = nx.Graph()
-    for country_list in frame["Countries_Extracted"].apply(ensure_country_list):
+    for country_list in countries:
         clean = sorted({str(country).strip() for country in country_list if country and str(country).strip()})
         if len(clean) > 1:
             for country_a, country_b in itertools.combinations(clean, 2):
@@ -312,7 +323,7 @@ def advanced_country_analysis(
             lambda row: tuple(sorted((row["Country A"], row["Country B"]))) in displayed_set, axis=1
         )
         tables["international_collaboration_edges"] = full_edges.sort_values("Weight", ascending=False)
-        mncs_map = country_stats.set_index("Country")["MNCS"].to_dict()
+        mncs_map = country_stats.set_index("Country")["MNCS"].astype(float).to_dict()
         node_table = pd.DataFrame({
             "Country": list(graph.nodes()),
             "Weighted Degree": [weighted_degree[node] for node in graph.nodes()],
@@ -416,6 +427,8 @@ def geographic_distribution_analysis(
     impact_top_n: int = 15,
     min_papers: int = 5,
     exclude_unknown: bool = True,
+    *,
+    include_outputs: bool = True,
 ) -> dict:
     """Run notebook Section 17 country collaboration and impact analysis.
 
@@ -433,18 +446,21 @@ def geographic_distribution_analysis(
     configure_publication_style()
     warnings: list[str] = []
     enriched = data.copy()
-    if "MNCS" not in enriched.columns or "MNCS_Defined" not in enriched.columns:
+    enriched["Cited by"] = pd.to_numeric(enriched.get("Cited by", np.nan), errors="coerce")
+    has_citations = enriched["Cited by"].notna().any()
+    if not has_citations or "MNCS" not in enriched.columns or "MNCS_Defined" not in enriched.columns:
         enriched, baselines, mncs_warnings = add_internal_mncs(enriched)
         warnings.extend(mncs_warnings)
-        warnings.append("MNCS was calculated from the uploaded corpus's publication-year citation averages.")
+        if has_citations:
+            warnings.append("MNCS was calculated from the uploaded corpus's publication-year citation averages.")
+        else:
+            warnings.append(_NO_CITATIONS)
     else:
-        enriched["MNCS"] = pd.to_numeric(enriched["MNCS"], errors="coerce")
+        enriched["MNCS"] = pd.to_numeric(enriched["MNCS"], errors="coerce").where(
+            enriched["Cited by"].notna() & enriched["MNCS_Defined"]
+        )
         baselines = pd.DataFrame(columns=["Publication Year", "Average Citations (Baseline)"])
 
-    if "Cited by" not in enriched.columns:
-        enriched["Cited by"] = np.nan
-        warnings.append("Cited by is unavailable; country citation totals may be undefined.")
-    enriched["Cited by"] = pd.to_numeric(enriched["Cited by"], errors="coerce")
     enriched["Countries_Extracted_List"] = enriched["Countries_Extracted"].apply(ensure_country_list)
     enriched["Country_Classification"] = enriched["Countries_Extracted_List"].apply(
         classify_country_collaboration
@@ -473,6 +489,11 @@ def geographic_distribution_analysis(
     if collaboration_data.empty:
         raise ValueError("No articles with valid country data remain for geographic analysis.")
 
+    if not include_outputs:
+        # A country profile needs only the year and classification per appearance.
+        collaboration_data = collaboration_data.filter(
+            items=["Countries_Extracted_List", "Country_Classification", "Publication Year"]
+        )
     exploded = collaboration_data.explode("Countries_Extracted_List").copy()
     exploded = exploded.rename(columns={"Countries_Extracted_List": "Country_Exploded"})
     exploded = exploded.dropna(subset=["Country_Exploded"])
@@ -498,21 +519,19 @@ def geographic_distribution_analysis(
     collaboration["MCP_Ratio"] = (collaboration["MCP"] / denominator).fillna(0)
     collaboration = collaboration.sort_values("Articles", ascending=False).reset_index(drop=True)
 
-    impact = (
-        exploded.groupby("Country_Exploded")
-        .agg(MNCS=("MNCS", "mean"), Total_Citations=("Cited by", "sum"))
-        .reset_index()
-        .rename(columns={"Country_Exploded": "Country"})
-    )
-    country_stats = collaboration.merge(impact, on="Country", how="left")
-    country_stats["Total_Citations"] = country_stats["Total_Citations"].fillna(0)
+    if not include_outputs:
+        return {
+            "data": enriched, "tables": {"country_master_stats": collaboration},
+            "exploded_countries": exploded, "warnings": warnings,
+        }
+    country_stats = _country_impact(collaboration, exploded, "Country_Exploded")
 
     total_countries = len(collaboration)
     total_documents = len(collaboration_data)
     top_volume = collaboration.head(max(1, int(collaboration_top_n))).copy()
     significant = country_stats[country_stats["Articles"] >= max(1, int(min_papers))].copy()
     top_impact = significant.dropna(subset=["MNCS"]).sort_values("MNCS", ascending=False).head(max(1, int(impact_top_n))).copy()
-    if significant.empty:
+    if significant.empty and has_citations:
         warnings.append(
             f"No country met the minimum of {int(min_papers)} articles; the country impact figure was skipped."
         )
@@ -656,15 +675,13 @@ def country_case_study_analysis(
     configure_publication_style()
     frame = data.copy()
     frame["Publication Year"] = pd.to_numeric(frame["Publication Year"], errors="coerce")
-    if "Cited by" not in frame.columns:
-        frame["Cited by"] = 0
-    frame["Cited by"] = pd.to_numeric(frame["Cited by"], errors="coerce").fillna(0)
+    frame["Cited by"] = pd.to_numeric(frame.get("Cited by", np.nan), errors="coerce")
     if "Countries_Extracted_List" not in frame.columns:
         frame["Countries_Extracted_List"] = frame["Countries_Extracted"].apply(ensure_country_list)
     else:
         frame["Countries_Extracted_List"] = frame["Countries_Extracted_List"].apply(ensure_country_list)
 
-    exploded = exploded_countries.copy()
+    exploded = exploded_countries[["Publication Year", "Country_Exploded"]].copy()
     exploded["Publication Year"] = pd.to_numeric(exploded["Publication Year"], errors="coerce")
     exploded = exploded.dropna(subset=["Publication Year", "Country_Exploded"])
     exploded["Publication Year"] = exploded["Publication Year"].astype(int)
@@ -797,7 +814,7 @@ def country_case_study_analysis(
     fig.tight_layout()
 
     country_mask = frame["Countries_Extracted_List"].apply(
-        lambda countries: country_name in {str(country).strip() for country in countries}
+        lambda countries: country_name in countries or (country_name == "Unknown" and not countries)
     )
     country_papers = frame[country_mask].copy()
     warnings: list[str] = []
@@ -867,14 +884,16 @@ def country_case_study_analysis(
         ) if "Funding Orgs" in country_papers.columns else pd.DataFrame(columns=["Funding Organization", "Count"])
     )
     funded_papers = int(country_papers["Funding Orgs"].notna().sum()) if "Funding Orgs" in country_papers else 0
-    yearly_report = (
-        country_papers.dropna(subset=["Publication Year"])
-        .groupby("Publication Year")
-        .agg(Papers=("Publication Year", "size"), Citations_Sum=("Cited by", "sum"))
-        .reset_index()
-    )
+    by_year = country_papers.groupby("Publication Year")["Cited by"]
+    yearly_report = pd.DataFrame({
+        "Papers": by_year.size(),
+        "Papers with citation data": by_year.count(),
+        "Citations_Sum": by_year.sum(min_count=1),
+    }).reset_index()
+    observed = yearly_report["Papers with citation data"]
+    yearly_report["Citation coverage (%)"] = (100 * observed / yearly_report["Papers"]).round(2)
     yearly_report["Avg Cites per Paper"] = (
-        yearly_report["Citations_Sum"] / yearly_report["Papers"].replace(0, np.nan)
+        yearly_report["Citations_Sum"] / observed.replace(0, np.nan)
     ).round(2)
 
     overall_rank = list(country_totals.sort_values(ascending=False).index).index(country_name) + 1
@@ -883,6 +902,8 @@ def country_case_study_analysis(
         ("Country", country_name),
         ("Total publications (appearances)", int(country_totals.loc[country_name])),
         ("Unique papers", total_papers),
+        ("Papers with citation data", int(country_papers["Cited by"].count())),
+        ("Citation coverage (%)", round(country_papers["Cited by"].notna().mean() * 100, 2)),
         ("Productivity category", country_category),
         ("Overall productivity rank", f"#{overall_rank} of {len(country_totals)}"),
         ("Active publication years", f"{int(country_timeline['Publication Year'].min())}–{int(country_timeline['Publication Year'].max())}"),

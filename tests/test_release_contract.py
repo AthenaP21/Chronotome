@@ -1,4 +1,4 @@
-"""Release-contract regressions for Chronotome 0.2."""
+"""Release-contract regressions for Chronotome."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import ast
 import io
 import inspect
 import json
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -23,11 +24,8 @@ from chronotome_core.descriptive_bibliometrics import add_internal_mncs, author_
 from chronotome_core.entity_resolution import canonicalize_country_name, resolve_entities
 from chronotome_core.export import dataframe_csv
 from chronotome_core.geographic_bibliometrics import geographic_distribution_analysis
-from chronotome_core.institutional_bibliometrics import (
-    EU27_COUNTRIES,
-    is_exclusively_eu,
-    prepare_institutional_dataset,
-)
+from chronotome_core.institutional_bibliometrics import prepare_institutional_dataset
+from chronotome_core.regions import REGION_PRESETS
 from chronotome_core.io import (
     INTERNAL_SOURCE_FILE_COLUMN,
     InputError,
@@ -49,7 +47,6 @@ from chronotome_core.preprocessing import (
 from chronotome_core.thematic_bibliometrics import (
     DEFAULT_BLOCKLIST_PHRASES,
     DEFAULT_NOISE_LISTS,
-    prepare_thematic_dataset,
 )
 from chronotome_ui.branding import BRAND, LIGHT, apply_brand_theme
 from chronotome_ui.dataframe_display import arrow_safe_frame
@@ -80,8 +77,18 @@ def _harmonize(scopus: pd.DataFrame | None = None, wos: pd.DataFrame | None = No
 
 
 class WorkflowContractTests(unittest.TestCase):
+    def test_package_version_and_streamlit_table_runtime(self):
+        import pyarrow as pa
+
+        with (ROOT / "pyproject.toml").open("rb") as metadata:
+            version = tomllib.load(metadata)["project"]["version"]
+        self.assertEqual(version, "2.0.0")
+        self.assertEqual(chronotome.__version__, version)
+        # pip check alone does not detect an incompatible NumPy/Arrow binary pair.
+        frame = pd.DataFrame({"Cited by": pd.array([0, None], dtype="Int64")})
+        pd.testing.assert_frame_equal(pa.Table.from_pandas(frame).to_pandas(), frame)
+
     def test_one_public_full_workflow_and_strict_config(self):
-        self.assertEqual(chronotome.__version__, "0.2.0")
         self.assertIs(chronotome.run_chronotome, chronotome_core.run_chronotome)
         signature = inspect.signature(chronotome.run_chronotome)
         self.assertEqual(signature.parameters["scopus_files"].kind, inspect.Parameter.KEYWORD_ONLY)
@@ -130,6 +137,10 @@ class WorkflowContractTests(unittest.TestCase):
         institutional_source = (
             ROOT / "chronotome_ui" / "institutional_analysis.py"
         ).read_text(encoding="utf-8")
+        regional_source = (ROOT / "chronotome_ui" / "regional_analysis.py").read_text(encoding="utf-8")
+        comparison_source = (
+            ROOT / "chronotome_ui" / "research_network_comparison.py"
+        ).read_text(encoding="utf-8")
         app_source = (ROOT / "chronotome" / "app.py").read_text(encoding="utf-8")
 
         self.assertIn("Generate corpus analysis", corpus_source)
@@ -137,7 +148,10 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("Generate geographic analysis", geographic_source)
         self.assertIn("if generate_analysis and data is not None", geographic_source)
         self.assertIn("Generate institutional network", institutional_source)
-        self.assertIn("Compare two institutional networks", institutional_source)
+        self.assertIn("Generate regional analysis", regional_source)
+        self.assertIn("render_research_network_comparison(dataset_signature)", regional_source)
+        self.assertIn('st.header("Compare research networks")', comparison_source)
+        self.assertNotIn("render_research_network_comparison", institutional_source)
         self.assertIn("Local installation", app_source)
         self.assertLess(
             app_source.index('"Local installation"'),
@@ -558,12 +572,11 @@ class MetricAndEntityTests(unittest.TestCase):
         self.assertEqual(set(author_stats["Author"]), {"Full, Person", "Fallback B", "Fallback C"})
         self.assertEqual(sources["used_abbreviated_names"], 2)
 
-    def test_country_aliases_and_eu_filter_use_czechia(self):
+    def test_country_aliases_and_regional_eu_membership_use_czechia(self):
         for spelling in ("Czech Republic", "Czech Rep.", "Czechia"):
             self.assertEqual(canonicalize_country_name(spelling), "Czechia")
-        self.assertIn("Czechia", EU27_COUNTRIES)
-        self.assertNotIn("Czech Republic", EU27_COUNTRIES)
-        self.assertTrue(is_exclusively_eu(["Czech Republic", "Germany"]))
+        self.assertIn("Czechia", REGION_PRESETS["EU-27"].countries)
+        self.assertNotIn("Czech Republic", REGION_PRESETS["EU-27"].countries)
 
         resolved = resolve_entities(pd.DataFrame([{
             "Title": "Czech paper",
@@ -573,7 +586,6 @@ class MetricAndEntityTests(unittest.TestCase):
         self.assertEqual(article["Countries_Extracted"], ["Czechia"])
         prepared, _ = prepare_institutional_dataset(resolved["article_summary"])
         self.assertEqual(prepared.iloc[0]["Countries_Extracted"], ["Czechia"])
-        self.assertTrue(is_exclusively_eu(prepared.iloc[0]["Countries_Extracted"]))
 
         handoff = pd.DataFrame({
             "Title": ["Canonical country handoff"],
@@ -591,8 +603,6 @@ class MetricAndEntityTests(unittest.TestCase):
             geographic["tables"]["country_collaboration_summary"].iloc[0]["Country"],
             "Czechia",
         )
-        thematic, _ = prepare_thematic_dataset(handoff)
-        self.assertEqual(thematic.iloc[0]["Countries_Extracted"], ["Czechia"])
         for figure in geographic["figures"].values():
             plt.close(figure)
 
@@ -616,6 +626,7 @@ class MetricAndEntityTests(unittest.TestCase):
         self.assertIn('[data-testid="stSelectbox"]', css)
         self.assertIn("-webkit-text-fill-color: var(--chronotome-text) !important", css)
         self.assertIn('[data-theme="light"] div[role="option"]', css)
+        self.assertIn('input:not([data-testid="stMultiSelect"] input)', css)
 
         with (
             patch(

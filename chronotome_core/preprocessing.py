@@ -7,6 +7,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Sequence
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 from typing import Iterable
 
@@ -19,8 +20,14 @@ from .io import INTERNAL_SOURCE_FILE_COLUMN, normalize_doi
 DATABASE_DISPLAY_NAMES = {
     "Scopus": "Scopus",
     "WoS": "Web of Science",
+    "Custom": "Custom",
+    "Dimensions": "Dimensions",
+    "OpenAlex": "OpenAlex",
+    "PubMed": "PubMed",
 }
 DATABASE_ORDER = tuple(DATABASE_DISPLAY_NAMES.values())
+_DATABASE_LABELS = {label.casefold(): name for key, name in DATABASE_DISPLAY_NAMES.items()
+                    for label in (key, name)}
 _MISSING_TEXT_TOKENS = {"", "na", "n/a", "nan", "none", "null", "<na>"}
 
 SCOPUS_MAP = {
@@ -29,7 +36,7 @@ SCOPUS_MAP = {
     "Issue": "Issue", "Art. No.": "Article Number", "Page start": "Start Page",
     "Page end": "End Page", "Page count": "Number of Pages", "Cited by": "Cited by",
     "DOI": "DOI", "Abstract": "Abstract", "Author Keywords": "Author Keywords",
-    "Index Keywords": "Keywords Plus", "Language of Original Document": "Language",
+    "Index Keywords": "Scopus Indexed Keywords", "Language of Original Document": "Language",
     "Document Type": "Document Type", "Conference name": "Conference Title",
     "Conference date": "Conference Date", "Conference location": "Conference Location",
     "Funding Details": "Funding Orgs", "Funding Texts": "Funding Text", "Publisher": "Publisher",
@@ -61,12 +68,17 @@ WOS_MAP = {
     "PY": "Publication Year", "TC": "Cited by", "DI": "DOI", "AB": "Abstract",
     "DE": "Author Keywords", "ID": "Keywords Plus", "LA": "Language", "DT": "Document Type",
     "C1": "Affiliations", "PU": "Publisher", "SN": "ISSN", "NR": "Cited Reference Count",
+    "VL": "Volume", "IS": "Issue", "AR": "Article Number", "BP": "Start Page",
+    "EP": "End Page", "PG": "Number of Pages", "CT": "Conference Title",
+    "CY": "Conference Date", "CL": "Conference Location", "FU": "Funding Orgs",
+    "FX": "Funding Text", "BN": "ISBN", "J9": "Journal Abbreviation",
+    "WC": "WoS Categories", "WE": "Web of Science Index", "SC": "Research Areas",
 }
 
 FINAL_COLUMNS = [
     "Authors", "Author Full Names", "Title", "Source Title", "Publication Year", "Volume", "Issue",
     "Article Number", "Start Page", "End Page", "Number of Pages", "Cited by", "DOI", "Abstract",
-    "Author Keywords", "Keywords Plus", "Language", "Document Type", "Conference Title", "Conference Date",
+    "Author Keywords", "Keywords Plus", "Scopus Indexed Keywords", "Language", "Document Type", "Conference Title", "Conference Date",
     "Conference Location", "Funding Orgs", "Funding Text", "Publisher", "ISSN", "ISBN",
     "Journal Abbreviation", "WoS Categories", "Web of Science Index", "Research Areas", "Affiliations",
     "Cited References Raw", "Cited Reference Count", "Primary Database", "Databases", "Source Files",
@@ -90,7 +102,14 @@ def normalize_title_key(value: object) -> str | pd.NA:
     if _is_missing_scalar(value):
         return pd.NA
     text = unicodedata.normalize("NFKC", str(value)).strip().casefold()
-    normalized = re.sub(r"[^a-z0-9]+", "", text)
+    # Preserve combining marks alongside letters (e.g. in Indic scripts)
+    # so that title matching does not discard meaningful vowel signs.
+    if not any(character.isalnum() for character in text):
+        return pd.NA
+    normalized = "".join(
+        character for character in text
+        if character.isalnum() or unicodedata.category(character).startswith("M")
+    )
     return normalized if normalized else pd.NA
 
 
@@ -121,7 +140,7 @@ def _iter_provenance_values(value: object):
     ):
         for item in value:
             yield from _iter_provenance_values(item)
-    elif not _is_missing_scalar(value):
+    elif isinstance(value, str) or not _is_missing_scalar(value):
         text = str(value).strip()
         if text:
             yield text
@@ -132,11 +151,11 @@ def aggregate_provenance(values: Iterable[object], *, database=False) -> list[st
     seen: dict[str, str] = {}
     for value in values:
         for text in _iter_provenance_values(value):
-            canonical = DATABASE_DISPLAY_NAMES.get(text, text)
-            if text == "Web of Science" or text.casefold() in {"wos", "web of science"}:
-                canonical = "Web of Science"
-            elif text.casefold() == "scopus":
-                canonical = "Scopus"
+            canonical = text
+            if database:
+                if _is_missing_scalar(text):
+                    continue
+                canonical = _DATABASE_LABELS.get(text.casefold(), text)
             seen.setdefault(canonical.casefold(), canonical)
     if database:
         order = {name.casefold(): index for index, name in enumerate(DATABASE_ORDER)}
@@ -184,13 +203,18 @@ def clean_scopus_authors(authors_str) -> str:
 
 
 def clean_wos_authors(authors_str) -> str:
-    """Normalize WoS semicolon- or comma-delimited author strings."""
+    """Recognize legacy comma-separated authors while preserving surname commas."""
     if pd.isna(authors_str):
         return ""
     text = re.sub(r"\s+", " ", str(authors_str))
     if ";" in text:
         delimiter = ";"
     elif "," in text:
+        # Older exports use e.g. "DOE J, SMITH A"; newer ones use
+        # e.g. "Smith, J". Split only when both pieces look like names.
+        parts = [part.strip() for part in text.split(",") if part.strip()]
+        if not all(re.fullmatch(r".+\s+[A-Z](?:[.\s-]*[A-Z])*\.?", part) for part in parts):
+            return text.strip()
         delimiter = ","
     else:
         return text.strip()
@@ -230,12 +254,26 @@ def _coalesce_mapped_columns(raw: pd.DataFrame, mapping: dict[str, str]) -> pd.D
 
 def _valid_reference_counts(values: pd.Series) -> pd.Series:
     numeric = pd.to_numeric(values, errors="coerce")
-    valid = numeric.notna() & numeric.ge(0) & np.isclose(numeric, np.floor(numeric))
+    valid = numeric.notna() & numeric.ge(0) & numeric.lt(2**63) & numeric.mod(1).eq(0)
     return numeric.where(valid).astype("Int64")
 
 
-def harmonize(sources: dict[str, pd.DataFrame], include_audit=False):
-    """Map raw Scopus/WoS frames to the notebook's common schema."""
+def publication_years(values: pd.Series) -> pd.Series:
+    """Accept an integer year or the year component of a publication date."""
+    text = values.astype("string").str.strip()
+    years = pd.to_numeric(text, errors="coerce")
+    dates = text.str.extract(r"^(\d{4})(?:[-/ ]\d{1,2}| [a-zA-Z]{3})", expand=False)
+    years = years.fillna(pd.to_numeric(dates, errors="coerce"))
+    return years.where(years.between(1, 9999) & years.mod(1).eq(0)).astype("float64")
+
+
+def harmonize(sources: dict[str, pd.DataFrame] | list[dict], include_audit=False):
+    """Map reviewed files independently so different profiles can share a collection."""
+    if isinstance(sources, dict):
+        records = [{"database": source, "mapping": mapping, "frame": sources[source]}
+                   for source, mapping in (("Scopus", SCOPUS_MAP), ("WoS", WOS_MAP)) if source in sources]
+    else:
+        records = sources
     frames, warnings = [], []
     source_audit_rows: list[dict] = []
     source_file_rows: list[dict] = []
@@ -243,36 +281,31 @@ def harmonize(sources: dict[str, pd.DataFrame], include_audit=False):
     prisma = {"scopus_initial": 0, "wos_initial": 0, "merged_total": 0, "removed_by_doi": 0,
               "records_with_doi": 0, "records_for_title_check": 0, "removed_by_title_year": 0,
               "excluded_by_time_filter": 0, "final_total": 0}
-    for source, mapping in (("Scopus", SCOPUS_MAP), ("WoS", WOS_MAP)):
-        if source not in sources:
-            continue
-        raw = sources[source].copy()
-        raw_columns = set(raw.columns)
-        prisma[f"{source.lower()}_initial"] = len(raw)
-        title_options = ("Title",) if source == "Scopus" else ("Article Title", "TI")
-        if not any(column in raw for column in title_options):
-            raise ValueError(f"{source} export is missing required title column '{title_options[0]}'.")
-        raw_author_column = "Authors" if "Authors" in raw else ("AU" if source == "WoS" and "AU" in raw else None)
-        author_rows = 0
-        author_rows_changed = 0
-        if raw_author_column:
-            before_authors = raw[raw_author_column].fillna("").astype(str)
-            cleaner = clean_scopus_authors if source == "Scopus" else clean_wos_authors
-            raw[raw_author_column] = raw[raw_author_column].apply(cleaner)
-            author_rows = int(before_authors.str.strip().ne("").sum())
-            author_rows_changed = int(before_authors.ne(raw[raw_author_column].fillna("").astype(str)).sum())
-        author_ids_removed = 0
-        if source == "Scopus" and "Author full names" in raw:
-            author_ids_removed = int(raw["Author full names"].fillna("").astype(str).str.count(r"\(\d+\)").sum())
-            raw["Author full names"] = raw["Author full names"].apply(remove_id_codes_from_full_names)
-        if source == "WoS":
-            if "Author Full Names" not in raw and "AF" not in raw:
-                raw["Author Full Names"] = np.nan
-            if "Times Cited, WoS Core" not in raw and "Times Cited, All Databases" in raw:
-                mapping = dict(mapping)
-                mapping["Times Cited, All Databases"] = "Cited by"
+    for item in records:
+        source = item["database"]
+        mapping = item["mapping"]
+        raw = item["frame"]
+        if "id" not in item and source == "WoS" and "Times Cited, WoS Core" not in raw:
+            mapping = {**mapping, "Times Cited, All Databases": "Cited by"}
+        raw_columns = set(raw.columns) - {INTERNAL_SOURCE_FILE_COLUMN}
+        prisma[f"{source.lower()}_initial"] = prisma.get(f"{source.lower()}_initial", 0) + len(raw)
+        if not any(target == "Title" and col in raw for col, target in mapping.items()):
+            raise ValueError(f"{source} export is missing a mapped title column.")
         existing = [column for column in mapping if column in raw]
         frame = _coalesce_mapped_columns(raw, mapping)
+        author_rows = author_rows_changed = author_ids_removed = 0
+        if "Authors" in frame:
+            before = frame["Authors"].fillna("").astype(str)
+            if source in {"Scopus", "WoS"} or (source == "PubMed" and item.get("format") == "CSV"):
+                cleaner = clean_scopus_authors if source == "Scopus" else clean_wos_authors
+                frame["Authors"] = frame["Authors"].apply(cleaner)
+            author_rows = int(before.str.strip().ne("").sum())
+            author_rows_changed = int(before.ne(frame["Authors"].fillna("").astype(str)).sum())
+        if source == "Scopus" and "Author Full Names" in frame:
+            author_ids_removed = int(frame["Author Full Names"].fillna("").astype(str).str.count(r"\(\d+\)").sum())
+            frame["Author Full Names"] = frame["Author Full Names"].apply(remove_id_codes_from_full_names)
+        if "Publication Year" in frame:
+            frame["Publication Year"] = publication_years(frame["Publication Year"])
 
         raw_references = frame.get(
             "Cited References Raw", pd.Series(pd.NA, index=frame.index, dtype="object")
@@ -290,7 +323,11 @@ def harmonize(sources: dict[str, pd.DataFrame], include_audit=False):
         database_name = DATABASE_DISPLAY_NAMES[source]
         frame["Primary Database"] = database_name
         frame["Databases"] = [[database_name] for _ in range(len(frame))]
-        if INTERNAL_SOURCE_FILE_COLUMN in raw.columns:
+        if "name" in item:
+            frame["Source Files"] = [[item["name"]] for _ in range(len(frame))]
+            source_file_rows.append({"Database": database_name, "File ID": item["id"],
+                                     "Source File": item["name"], "Input records": len(frame)})
+        elif INTERNAL_SOURCE_FILE_COLUMN in raw.columns:
             frame["Source Files"] = raw[INTERNAL_SOURCE_FILE_COLUMN].map(
                 lambda value: aggregate_provenance([Path(str(value).replace("\\", "/")).name])
                 if not _is_missing_scalar(value) else []
@@ -307,13 +344,13 @@ def harmonize(sources: dict[str, pd.DataFrame], include_audit=False):
         frames.append(frame)
         for original, unified in mapping.items():
             mapping_audit_rows.append({
-                "Database": database_name, "Source field": original, "Unified field": unified,
+                "Database": database_name, "File ID": item.get("id", ""), "Source field": original, "Unified field": unified,
                 "Present in upload": "Yes" if original in raw_columns else "No",
                 "Non-null values": int(raw[original].notna().sum()) if original in raw_columns else 0,
                 "Retained in final schema": "Yes" if unified in FINAL_COLUMNS else "No",
             })
         source_audit_rows.append({
-            "Database": database_name, "Input records": len(raw),
+            "Database": database_name, "File ID": item.get("id", ""), "Input records": len(raw),
             "Input columns": len(raw_columns - {INTERNAL_SOURCE_FILE_COLUMN}),
             "Fields mapped": len(existing),
             "Fields not selected": len(raw_columns - set(mapping) - {INTERNAL_SOURCE_FILE_COLUMN}),
@@ -322,11 +359,16 @@ def harmonize(sources: dict[str, pd.DataFrame], include_audit=False):
             "Total cited references counted": total_references,
         })
     if not frames:
-        raise ValueError("No Scopus or Web of Science records were loaded.")
+        raise ValueError("No publication records were loaded.")
     merged = pd.concat(frames, ignore_index=True, sort=False).reindex(columns=FINAL_COLUMNS)
-    merged["Cited by"] = pd.to_numeric(merged["Cited by"], errors="coerce").astype("Float64")
+    citations = pd.to_numeric(merged["Cited by"], errors="coerce").astype("Float64")
+    merged["Cited by"] = citations.where(np.isfinite(citations) & citations.ge(0))
+    invalid_citations = int((citations.notna() & merged["Cited by"].isna()).sum())
+    if invalid_citations:
+        warnings.append(f"Ignored {invalid_citations:,} negative or non-finite citation counts.")
     merged["Publication Year"] = pd.to_numeric(merged["Publication Year"], errors="coerce")
     prisma["merged_total"] = len(merged)
+    prisma["source_counts"] = merged["Primary Database"].value_counts(sort=False).to_dict()
     for column in ("Publication Year", "Affiliations", "Abstract", "Document Type"):
         if merged[column].isna().all():
             warnings.append(f"'{column}' is unavailable; analyses that depend on it will be skipped.")
@@ -334,11 +376,12 @@ def harmonize(sources: dict[str, pd.DataFrame], include_audit=False):
         audit = {
             "source_summary": pd.DataFrame(source_audit_rows),
             "source_files": pd.DataFrame(
-                source_file_rows, columns=["Database", "Source File", "Input records"]
+                source_file_rows, columns=["Database", "File ID", "Source File", "Input records"]
             ),
             "author_name_sources": pd.DataFrame([author_source_counts(merged)]),
             "schema_mapping": pd.DataFrame(mapping_audit_rows),
-            "final_schema": pd.DataFrame({"Order": range(1, len(FINAL_COLUMNS) + 1), "Unified field": FINAL_COLUMNS}),
+            "final_schema": pd.DataFrame({"Order": range(1, len(FINAL_COLUMNS) + 2),
+                                          "Unified field": ["Chronotome_ID", *FINAL_COLUMNS]}),
         }
         return merged, prisma, warnings, audit
     return merged, prisma, warnings
@@ -388,7 +431,7 @@ def _fuse_duplicate_group(group: pd.DataFrame, enrichment: Counter) -> pd.Series
     return primary
 
 
-def deduplicate(merged: pd.DataFrame, prisma: dict, include_audit=False):
+def deduplicate(merged: pd.DataFrame, prisma: dict, include_audit=False, *, fallback_identity=None):
     """Fuse exact DOI or complete title-year matches with a stable primary row."""
     work = merged.copy().reset_index(drop=True)
     work["__chronotome_original_row__"] = np.arange(len(work), dtype=np.int64)
@@ -409,6 +452,18 @@ def deduplicate(merged: pd.DataFrame, prisma: dict, include_audit=False):
     work.loc[unmatched, "Duplicate_Key"] = (
         "unmatched-row:" + work.loc[unmatched, "__chronotome_original_row__"].astype(str)
     )
+    # Derive stable public IDs from the actual fusion key. Unmatchable records
+    # get distinct IDs, even when two incomplete source records are identical.
+    identities = work["Duplicate_Key"].copy()
+    if unmatched.any():
+        occurrences = Counter()
+        for index in work.index[unmatched]:
+            identity = (fallback_identity(index) if fallback_identity else
+                        repr(tuple(merged.iloc[index].drop(labels=["Source Files"], errors="ignore"))))
+            occurrences[identity] += 1
+            identities.at[index] = f"distinct:{identity}:{occurrences[identity]}"
+    work["Chronotome_ID"] = identities.map(lambda key: "CT-" + sha256(key.encode()).hexdigest()[:32])
+    del identities
     # The public DOI field is canonical for every row.  This also converts
     # recognized missing tokens (for example ``NA`` or ``none``) to pd.NA
     # instead of leaking the raw placeholder into processed outputs.
@@ -428,12 +483,17 @@ def deduplicate(merged: pd.DataFrame, prisma: dict, include_audit=False):
     duplicates = work[work["Duplicate_Key"].isin(doi_duplicate_keys)].copy()
 
     enrichment: Counter = Counter()
-    fused_rows = [
-        _fuse_duplicate_group(group, enrichment)
-        for _, group in work.groupby("Duplicate_Key", sort=False, dropna=False)
-    ]
-    final = pd.DataFrame(fused_rows).reset_index(drop=True)
-    final = final.reindex(columns=FINAL_COLUMNS)
+    # Keep singletons in the frame. Only duplicate groups need per-row enrichment.
+    public = ["Chronotome_ID", *FINAL_COLUMNS]
+    final = work.loc[~work["Duplicate_Key"].duplicated(), public].copy()
+    if duplicate_keys:
+        repeated = work.loc[work["Duplicate_Key"].isin(duplicate_keys)]
+        for _, group in repeated.groupby("Duplicate_Key", sort=False):
+            fused = _fuse_duplicate_group(group, enrichment)
+            for column in FINAL_COLUMNS:
+                final.at[group.index[0], column] = fused[column]
+        del repeated
+    final.reset_index(drop=True, inplace=True)
     final["Cited by"] = pd.to_numeric(final["Cited by"], errors="coerce").astype("Float64")
     final["Cited Reference Count"] = _valid_reference_counts(final["Cited Reference Count"])
 
@@ -481,11 +541,7 @@ def deduplicate(merged: pd.DataFrame, prisma: dict, include_audit=False):
         "final_total": len(final),
     })
 
-    cross_database_groups = 0
-    for key in duplicate_keys:
-        group = work[work["Duplicate_Key"] == key]
-        if len(aggregate_provenance(group["Databases"], database=True)) > 1:
-            cross_database_groups += 1
+    cross_database_groups = sum(len(databases) > 1 for databases in final["Databases"])
     prisma["cross_database_duplicate_groups"] = cross_database_groups
     prisma["records_with_multiple_databases"] = int(final["Databases"].map(len).gt(1).sum())
     prisma["records_with_multiple_source_files"] = int(final["Source Files"].map(len).gt(1).sum())
@@ -494,7 +550,7 @@ def deduplicate(merged: pd.DataFrame, prisma: dict, include_audit=False):
         "DOI_norm", "Title_norm", "Year_norm", "Duplicate_Key",
         "__chronotome_original_row__", "__chronotome_citation_priority__",
     ]
-    duplicates = duplicates.drop(columns=duplicate_cleanup, errors="ignore").reindex(columns=FINAL_COLUMNS)
+    duplicates = duplicates.drop(columns=duplicate_cleanup, errors="ignore").reindex(columns=public)
     enrichment_by_column = pd.DataFrame(
         sorted(enrichment.items(), key=lambda item: (-item[1], item[0])),
         columns=["Field", "Missing values filled"],
@@ -506,6 +562,7 @@ def deduplicate(merged: pd.DataFrame, prisma: dict, include_audit=False):
     )
     if include_audit:
         audit = {
+            "row_ids": original["Chronotome_ID"].tolist(),
             "summary": pd.DataFrame([
                 ("Records before deduplication", len(merged)),
                 ("DOI-based fusion groups", len(doi_duplicate_keys)),

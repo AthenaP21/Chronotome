@@ -1,4 +1,4 @@
-"""Opt-in final summary and advanced evaluative bibliometrics page."""
+"""Final summary and advanced bibliometrics for the current geographic dataset."""
 
 from __future__ import annotations
 
@@ -8,33 +8,15 @@ import streamlit as st
 from chronotome_core import run_advanced_analyses
 from chronotome_ui.figure_controls import render_customizable_figure
 from chronotome_ui.navigation import navigate_to_page
+from chronotome_ui.state import guided_handoff, page_label, workflow_blocker
+from chronotome_core.readiness import dataset_readiness, limitations
 
 
-def _figure_downloads(exports: dict, basename: str, prefix: str):
-    svg_path = f"Plots/{basename}.svg"
-    columns = st.columns(3 if svg_path in exports else 2)
-    left, right = columns[0], columns[-1]
-    left.download_button(
-        "Download 600-DPI PNG", exports[f"Plots/{basename}.png"],
-        f"{basename}.png", "image/png", key=f"{prefix}-png",
-    )
-    if svg_path in exports:
-        columns[1].download_button(
-            "Download vector SVG", exports[svg_path],
-            f"{basename}.svg", "image/svg+xml", key=f"{prefix}-svg",
-        )
-    right.download_button(
-        "Download vector PDF", exports[f"Plots/{basename}.pdf"],
-        f"{basename}.pdf", "application/pdf", key=f"{prefix}-pdf",
-    )
-
-
-def _render_figure(exports: dict, basename: str, prefix: str):
+def _render_figure(result: dict, basename: str, prefix: str):
     """Render a sharp vector preview and expose every publication format."""
-    figure = st.session_state.get("_advanced_current_figures", {}).get(basename)
     render_customizable_figure(
-        exports, basename, prefix, figure=figure,
-        missing_message="The analysis completed, but no figure was produced for the available data.",
+        result["exports"], basename, prefix, figure=result.get("figures", {}).get(basename),
+        missing_message="There are no values to plot for this comparison.",
     )
 
 
@@ -47,24 +29,23 @@ def _section(number: int, title: str, caption: str | None = None):
 
 
 def _component_result(key: str, label: str, data: pd.DataFrame, results: dict):
-    """Generate one analysis on demand and retain it independently."""
-    button_label = f"Regenerate {label}" if key in results else f"Generate {label}"
-    if st.button(button_label, type="primary", key=f"generate-advanced-{key}"):
+    """Generate a missing component once for the active dataset."""
+    if key not in results:
         try:
             with st.spinner(f"Generating {label}…"):
-                results[key] = run_advanced_analyses(
-                    data, analyses=[key], include_dataset=False
-                )
-                results[key].pop("data", None)
-            st.success(f"{label.capitalize()} complete.")
+                result = run_advanced_analyses(data, analyses=[key], include_dataset=False)
+                result.pop("data", None)
+                results[key] = result
         except (ValueError, KeyError) as exc:
-            st.error(f"{label.capitalize()} could not run: {exc}")
+            results[key] = {"error": f"{label.capitalize()} could not run: {exc}"}
         except Exception as exc:
-            st.error(f"An unexpected value stopped {label}: {exc}")
-    result = results.get(key)
-    if result:
-        for warning in result["warnings"]:
-            st.warning(warning)
+            results[key] = {"error": f"An unexpected error stopped {label}: {exc}"}
+    result = results[key]
+    if "error" in result:
+        st.error(result["error"])
+        return None
+    for warning in result["warnings"]:
+        st.warning(warning)
     return result
 
 
@@ -75,7 +56,7 @@ def _common_downloads(result: dict, key: str):
         f"chronotome_{key}_outputs.zip", "application/zip", key=f"advanced-{key}-zip",
     )
     st.download_button(
-        "Download this analysis's tables (Excel)", exports["Results/advanced_bibliometric_tables.xlsx"],
+        "Download tables (Excel)", exports["Results/advanced_bibliometric_tables.xlsx"],
         f"chronotome_{key}_tables.xlsx",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         key=f"advanced-{key}-xlsx",
@@ -83,134 +64,121 @@ def _common_downloads(result: dict, key: str):
 
 
 def render_advanced_analyses():
-    """Render each completed-workflow analysis as an independent opt-in action."""
-    st.title("Advanced Analyses and Final Dataset Summary")
-    st.markdown(
-        "Select an analysis to generate its tables, figure controls, and downloads."
-    )
-    st.info(
-        "The final summary includes international collaboration, sources, authors, keywords, "
-        "citations, and document types."
-    )
-
-    geographic_results = st.session_state.get("geographic_analysis_results")
-    if geographic_results is None:
-        st.warning("Run Geographic analysis before using these completed-workflow analyses.")
-        if st.button("Go to geographic analysis", type="primary"):
-            navigate_to_page("Geographic analysis")
-        return
-    data = geographic_results.get("data", pd.DataFrame())
-    if data.empty:
-        st.error("The current geographic result does not contain an analysis dataset.")
+    """Run and render the seven analyses when the page is opened."""
+    st.title(page_label("Advanced analyses"))
+    data, signature, source = guided_handoff("Advanced analyses")
+    if data is None:
+        st.info(f"Complete {page_label(source)} first.")
         return
     missing = [column for column in ("Publication Year", "Cited by", "Source Title") if column not in data]
     if missing:
-        st.error("Required advanced-analysis columns missing: " + ", ".join(missing))
+        st.error("Missing fields: " + ", ".join(missing))
         return
 
-    st.markdown("### Completed-workflow dataset")
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Documents", f"{len(data):,}")
-    c2.metric("Active countries", f"{geographic_results['metadata'].get('active_countries', 0):,}")
-    c3.metric("MCP articles", f"{geographic_results['metadata'].get('mcp_articles', 0):,}")
-    c4.metric("Columns", f"{len(data.columns):,}")
+    st.caption(f"{len(data):,} publications from {source}")
+    unavailable = limitations(dataset_readiness(data))
 
-    signature = (
-        "svg-preview-v1", st.session_state.get("geographic_analysis_signature"),
-        len(data), tuple(data.columns),
-    )
     if st.session_state.get("advanced_components_signature") != signature:
         st.session_state["advanced_component_results"] = {}
         st.session_state["advanced_components_signature"] = signature
     component_results = st.session_state.setdefault("advanced_component_results", {})
 
-    _section(1, "Final main information about the dataset",
-             "Designed for direct reuse in a paper's Dataset / Descriptive Statistics section.")
-    result = _component_result("summary", "final dataset summary", data, component_results)
+    def component(key, label):
+        if reason := unavailable.get("advanced-" + key):
+            st.caption(reason)
+            return None
+        return _component_result(key, label, data, component_results)
+
+    _section(1, "Corpus summary")
+    result = component("summary", "the corpus summary")
     if result:
         tables, exports = result["tables"], result["exports"]
         st.dataframe(tables["final_main_summary"], width="stretch", hide_index=True)
-        st.markdown("#### Document-type snapshot")
+        st.markdown("#### Document types")
         st.dataframe(tables["document_type_snapshot"], width="stretch", hide_index=True)
         st.download_button(
-            "Download final summary (CSV)", exports["Results/final_main_summary.csv"],
+            "Download summary (CSV)", exports["Results/final_main_summary.csv"],
             "final_main_summary.csv", "text/csv", key="advanced-summary-csv",
         )
         _common_downloads(result, "summary")
 
-    _section(2, "Most cited articles",
-             "Ranks individual documents by accumulated citations within the current corpus.")
-    result = _component_result("articles", "article impact ranking", data, component_results)
+    _section(2, "Most cited papers")
+    result = component("articles", "article impact ranking")
     if result:
         tables = result["tables"]
         st.dataframe(tables["top_10_most_cited_articles"], width="stretch", hide_index=True)
-        with st.expander("Complete article citation ranking"):
+        with st.expander("All papers by citation count"):
             st.dataframe(tables["all_articles_ranked_by_citations"], width="stretch", hide_index=True)
         _common_downloads(result, "articles")
 
-    _section(3, "Most influential authors",
-             "Ranks authors by local H-index, accumulated citations, and publication volume.")
-    result = _component_result("authors", "author impact ranking", data, component_results)
+    _section(3, "Author rankings",
+             "Authors are ranked by h-index within this corpus, then by citations and publication count.")
+    result = component("authors", "author impact ranking")
     if result:
         tables = result["tables"]
         author_sources = result.get("author_source_counts", {})
         st.caption(
-            "Author names are selected per paper: "
-            f"{author_sources.get('usable_full_names', 0):,} rows used full names; "
-            f"{author_sources.get('used_abbreviated_names', 0):,} used abbreviated names; "
-            f"{author_sources.get('unusable_rows', 0):,} had no usable author text."
+            f"Full names: {author_sources.get('usable_full_names', 0):,} papers · "
+            f"Abbreviated names: {author_sources.get('used_abbreviated_names', 0):,} · "
+            f"No author names: {author_sources.get('unusable_rows', 0):,}"
         )
         st.dataframe(tables["top_10_authors_by_impact"], width="stretch", hide_index=True)
         with st.expander("Complete author impact ranking"):
             st.dataframe(tables["all_authors_ranked_by_impact"], width="stretch", hide_index=True)
         _common_downloads(result, "authors")
 
-    _section(4, "Bradford's Law of Scattering",
-             "Identifies the core, middle, and peripheral source zones in the corpus.")
-    result = _component_result("bradford", "Bradford scattering analysis", data, component_results)
+    _section(4, "Source concentration (Bradford’s law)",
+             "Sources are ranked by publication count. The three zones mark cumulative thirds of the papers.")
+    result = component("bradford", "source concentration by Bradford’s law")
     if result:
-        tables, exports = result["tables"], result["exports"]
-        st.session_state["_advanced_current_figures"] = result.get("figures", {})
+        tables = result["tables"]
         st.dataframe(tables["bradford_zone_summary"], width="stretch", hide_index=True)
-        _render_figure(exports, "bradford_law_scattering", "advanced-bradford")
+        _render_figure(result, "bradford_law_scattering", "advanced-bradford")
         with st.expander("Complete Bradford source table"):
             st.dataframe(tables["bradford_law_data"], width="stretch", hide_index=True)
         _common_downloads(result, "bradford")
 
-    _section(5, "Emerging research fronts",
-             "Finds highly cited recent papers using a rolling recent-publication window.")
-    result = _component_result("hot", "hot-paper analysis", data, component_results)
+    _section(5, "Most cited recent papers")
+    result = component("hot", "the recent paper ranking")
     if result:
         tables = result["tables"]
-        st.caption(f"Recent-paper window: {result['recent_year']}–present")
+        st.caption(f"Includes papers published in {result['recent_year']} or later.")
         if tables["top_10_hot_papers"].empty:
-            st.info("No papers fall inside the recent-paper window.")
+            if pd.to_numeric(data["Publication Year"], errors="coerce").ge(result["recent_year"]).any():
+                st.info("Papers in the recent window have no reported citation counts.")
+            else:
+                st.info("No papers fall inside the recent-paper window.")
         else:
             st.dataframe(tables["top_10_hot_papers"], width="stretch", hide_index=True)
         with st.expander("Complete recent-paper ranking"):
             st.dataframe(tables["emerging_research_fronts_hot_papers"], width="stretch", hide_index=True)
         _common_downloads(result, "hot")
 
-    _section(6, "Collaboration size versus citation impact",
-             "Compares average citation performance across author-team size categories.")
-    result = _component_result("team", "team-science analysis", data, component_results)
+    _section(6, "Average citations by team size",
+             "Papers are grouped by the number of authors listed.")
+    result = component("team", "citations by team size")
     if result:
-        tables, exports = result["tables"], result["exports"]
-        st.session_state["_advanced_current_figures"] = result.get("figures", {})
+        tables = result["tables"]
         st.dataframe(tables["collaboration_impact_team_size"], width="stretch", hide_index=True)
-        _render_figure(exports, "collaboration_impact_team_size", "advanced-team")
+        _render_figure(result, "collaboration_impact_team_size", "advanced-team")
         _common_downloads(result, "team")
 
-    _section(7, "Bibliometric source landscape",
-             "Bubble position uses log–log productivity and citation impact; size and color represent local H-index.")
-    result = _component_result("landscape", "journal landscape", data, component_results)
+    _section(7, "Publication volume and citation impact by source",
+             "Both axes use a log scale. Bubble size and color show each source’s h-index in this corpus. "
+             "Sources with zero or missing average citations appear only in the table.")
+    result = component("landscape", "source comparisons")
     if result:
-        tables, exports = result["tables"], result["exports"]
-        st.session_state["_advanced_current_figures"] = result.get("figures", {})
-        _render_figure(exports, "journal_landscape_cividis", "advanced-landscape")
+        tables = result["tables"]
+        _render_figure(result, "journal_landscape_cividis", "advanced-landscape")
         st.dataframe(tables["journal_landscape_data"], width="stretch", hide_index=True)
         _common_downloads(result, "landscape")
 
-    st.markdown("---")
-    if st.button("Continue to thematic analysis", type="primary", key="advanced-to-thematic"):
-        navigate_to_page("Thematic analysis")
+    st.divider()
+    st.markdown("#### Where next?")
+    destinations = ("Thematic analysis", "Institutional analysis")
+    for column, page in zip(st.columns(len(destinations)), destinations):
+        if column.button(
+            f"Continue to {page_label(page).lower()}", key=f"advanced-to-{page.split()[0].lower()}",
+            disabled=bool(workflow_blocker(page)),
+        ):
+            navigate_to_page(page)

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import pandas as pd
 import io
+import json
 import zipfile
 import networkx as nx
 import gc
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from datetime import datetime
 
 try:  # ``resource`` is unavailable on Windows.
@@ -17,30 +18,43 @@ try:  # ``resource`` is unavailable on Windows.
 except ImportError:  # pragma: no cover - exercised on Windows installations
     resource = None
 
-from .advanced_analyses import run_advanced_bibliometric_analysis
+from .advanced_analyses import ADVANCED_ANALYSES, run_advanced_bibliometric_analysis
+from .batch_discovery import DISCOVERY_REPORTS, run_discovery_report
+from .cleaning_review import CleaningDecision, apply_cleaning_decisions, serialize_cleaning_decisions
 from .export import (
     dataframe_csv, dataframe_excel, figure_pdf, figure_png,
     figure_svg, raster_export_policy, release_figures,
 )
 from .entity_resolution import resolve_entities
-from .descriptive_bibliometrics import run_descriptive_bibliometrics
+from .descriptive_bibliometrics import add_internal_mncs, run_descriptive_bibliometrics
+from .dimensions import combine_dimensions
 from .geographic_bibliometrics import (
     advanced_country_analysis, country_case_study_analysis,
     geographic_distribution_analysis,
 )
-from .io import inspect_source_uploads
+from .import_review import inspect_imports, plan_for_sources, review_imports, source_verification
+from .readiness import dataset_readiness, limitations
+from .metadata_coverage import metadata_coverage, coverage_exports
+from .citation_sources import SOURCE_LABELS, citation_view, compare_citation_sources, comparison_exports
 from .institutional_bibliometrics import (
-    institutional_analysis, institutional_community_visualization,
+    GLOBAL_INSTITUTIONAL_MODES, institutional_analysis, institutional_community_visualization,
 )
-from .preprocessing import apply_time_filter, deduplicate, harmonize
+from .lexical_stats import NGRAM_MODES, QUERY_MODES, RANKINGS, normalize_thesaurus, phrase_words
+from .map_term_sources import SINGLE_TEXT_FIELDS
+from .preprocessing import apply_time_filter, deduplicate, harmonize, select_author_text
+from .project import project_descriptor
+from .vocabulary import normalize_vocabulary_sources, quoted_prose_sources, vocabulary_frame
 from .thematic_bibliometrics import (
     DEFAULT_BLOCKLIST_PHRASES, DEFAULT_NOISE_LISTS,
-    advanced_thematic_analysis, final_topic_models, prepare_thematic_dataset,
+    advanced_thematic_analysis, final_topic_models,
     thematic_preprocessing, topic_model_evaluation,
 )
+from .workflow_plan import WORKFLOW_DEFAULTS, map_uses_thematic_input, normalize_workflow_config, workflow_plan
 
 
 DEFAULT_CONFIG: dict[str, object] = {
+    **WORKFLOW_DEFAULTS,
+    "citation_source": "primary",
     "enable_time_filter": True,
     "collection_year": None,
     "top_n": 10,
@@ -51,11 +65,20 @@ DEFAULT_CONFIG: dict[str, object] = {
     "max_institutions_per_paper": 50,
     "topic_k_values": tuple(range(3, 11)),
     "thematic_min_df": None,
+    "thematic_max_df": 0.90,
+    "thematic_search_string": "",
+    "thematic_vocabulary_sources": None,
+    "thematic_ngram_mode": "source_adjacent",
+    "thematic_query_mode": "exact_phrase",
+    "thematic_protected_phrases": (),
+    "thematic_thesaurus": None,
+    "thematic_ranking": "term_frequency",
+    "thematic_compare_query": False,
+    "term_map_config": None,
+    "term_map_text_field": "Processed_Text",
     "topic_model_min_df": 2,
     "topic_bin_duration": 5,
-    "run_topic_institutional": True,
     "community_top_n_global": 50,
-    "community_top_n_eu": 30,
 }
 
 
@@ -69,7 +92,40 @@ def resolve_config(
         raise ValueError(
             "Unknown Chronotome configuration key(s): " + ", ".join(unknown)
         )
-    return {**DEFAULT_CONFIG, **supplied}
+    config = normalize_workflow_config({**DEFAULT_CONFIG, **supplied})
+    if not isinstance(config["citation_source"], str) or config["citation_source"] not in SOURCE_LABELS:
+        raise ValueError(f"citation_source must be one of: {', '.join(SOURCE_LABELS)}.")
+    config["thematic_vocabulary_sources"] = normalize_vocabulary_sources(config["thematic_vocabulary_sources"])
+    for key, choices in (("thematic_ngram_mode", NGRAM_MODES), ("thematic_query_mode", QUERY_MODES),
+                         ("thematic_ranking", RANKINGS)):
+        if config[key] not in choices:
+            raise ValueError(f"{key} must be one of: {', '.join(choices)}.")
+    expressions = config["thematic_protected_phrases"]
+    if not isinstance(expressions, Collection) or isinstance(expressions, (str, bytes, Mapping)):
+        raise ValueError("thematic_protected_phrases must be a collection of phrases.")
+    config["thematic_protected_phrases"] = tuple(sorted({" ".join(phrase_words(p)) for p in expressions}))
+    if config["thematic_thesaurus"] is not None:
+        normalized = normalize_thesaurus(config["thematic_thesaurus"])
+        config["thematic_thesaurus"] = {" ".join(k): " ".join(v) for k, v in normalized.items()}
+    if not isinstance(config["thematic_compare_query"], bool) or not isinstance(config["thematic_search_string"], str):
+        raise ValueError("thematic_compare_query must be a boolean and thematic_search_string must be text.")
+    if config["thematic_compare_query"] and not (
+        config["run_thematic_preprocessing"] and config["thematic_search_string"].strip()
+        and config["thematic_query_mode"] != "off"
+    ):
+        raise ValueError("Select the lexical report and enter a query to compare exclusions.")
+    if config["term_map_config"] is not None:
+        from .term_mapping import resolve_term_map_config
+        if not isinstance(config["term_map_config"], Mapping):
+            raise ValueError("term_map_config must be a mapping of term map settings.")
+        resolve_term_map_config({"term_source": "concepts", **config["term_map_config"]})
+    if config["thematic_ngram_mode"] == "filtered_tokens":
+        from .workflow_plan import uses_concepts
+        if uses_concepts(config):
+            raise ValueError("Concepts require source_adjacent preprocessing. Choose overlapping n-grams for filtered_tokens.")
+    if config["term_map_text_field"] not in SINGLE_TEXT_FIELDS:
+        raise ValueError(f"term_map_text_field must be one of: {', '.join(SINGLE_TEXT_FIELDS)}.")
+    return config
 
 
 def _attach_archive(files: dict[str, bytes], archive_name: str, enabled=True) -> None:
@@ -104,12 +160,13 @@ def _release_result_figures(result: dict) -> None:
 
 
 def prisma_table(report: dict) -> pd.DataFrame:
-    total_loaded = report["scopus_initial"] + report["wos_initial"]
+    total_loaded = sum(report["source_counts"].values())
     total_removed = report["removed_by_doi"] + report["removed_by_title_year"] + report.get("excluded_by_time_filter", 0)
     rows = [
-        ("Identification", "Records identified from Scopus", report["scopus_initial"]),
-        ("Identification", "Records identified from WoS", report["wos_initial"]),
+        *(("Identification", f"Records identified from {source}", count)
+          for source, count in report["source_counts"].items()),
         ("Identification", "Total records loaded", total_loaded),
+        ("Enrichment", "Dimensions profile pairs combined", report["dimensions_pairs"]),
         ("Identification", "Records after merge", report["merged_total"]),
         ("Screening", "Records before deduplication", report["merged_total"]),
         ("Screening", "Duplicates removed by DOI", report["removed_by_doi"]),
@@ -124,18 +181,20 @@ def prisma_table(report: dict) -> pd.DataFrame:
 def prisma_text_report(report: dict) -> str:
     """Format the notebook's textual PRISMA-style reporting block."""
     excluded = report.get("excluded_by_time_filter", 0)
-    total_loaded = report["scopus_initial"] + report["wos_initial"]
+    total_loaded = sum(report["source_counts"].values())
     total_removed = report["removed_by_doi"] + report["removed_by_title_year"] + excluded
     expected = report["merged_total"] - total_removed
     sanity = "Passed." if expected == report["final_total"] else "FAILED — counts require review."
+    sources = "\n".join(f"Records identified from {source}: {count:,}"
+                        for source, count in report["source_counts"].items())
     return f"""================================================
      BIBLIOMETRIC REPORTING (PRISMA Style)
 ================================================
 1. IDENTIFICATION
 ------------------------------------------------
-Records identified from Scopus:     {report['scopus_initial']:,}
-Records identified from WoS:        {report['wos_initial']:,}
+{sources}
 Total records loaded:               {total_loaded:,}
+Dimensions profile pairs combined:  {report["dimensions_pairs"]:,}
 Total records after merge:          {report['merged_total']:,}
 
 2. SCREENING (DEDUPLICATION + TIME FILTER)
@@ -154,14 +213,11 @@ Final records in dataset:           {report['final_total']:,}
 Sanity Check: {sanity}"""
 
 
-def run_ingestion(scopus_files=None, wos_files=None, modes=None, config=None, include_archive=True):
-    """Verify, append, harmonize, deduplicate, and export bibliographic files.
-
-    This is the focused Phase 1 runner used by the ingestion page. It keeps
-    Scopus and WoS upload streams separate, applies appendage rules within each
-    stream, and stops after the PRISMA-ready merged dataset is produced.
-    """
-    modes = {"Scopus": "single", "WoS": "single", **(modes or {})}
+def run_ingestion(scopus_files=None, wos_files=None, modes=None, config=None, include_archive=True,
+                  *, files=None, import_plan=None):
+    """Use a reviewed collection, a single automatic upload or explicitly grouped source files."""
+    if sum((files is not None, import_plan is not None, bool(scopus_files or wos_files or modes))) != 1:
+        raise ValueError("Provide files, one reviewed import_plan, or source-specific inputs.")
     supplied_config = dict(config or {})
     allowed_config = {"enable_time_filter", "collection_year"}
     unknown = sorted(str(key) for key in set(supplied_config) - allowed_config)
@@ -174,29 +230,45 @@ def run_ingestion(scopus_files=None, wos_files=None, modes=None, config=None, in
         "collection_year": DEFAULT_CONFIG["collection_year"],
         **supplied_config,
     }
-    verifications = {}
-    sources = {}
-    warnings = []
-    if scopus_files:
-        verification = inspect_source_uploads(scopus_files, "Scopus", modes["Scopus"])
-        verifications["Scopus"] = verification
-        sources["Scopus"] = verification["combined"]
-        warnings.extend(verification["warnings"])
-    if wos_files:
-        verification = inspect_source_uploads(wos_files, "WoS", modes["WoS"])
-        verifications["WoS"] = verification
-        sources["WoS"] = verification["combined"]
-        warnings.extend(verification["warnings"])
-    if not sources:
-        raise ValueError("Upload at least one Scopus or Web of Science export.")
-
-    merged, report, harmonization_warnings, preprocessing_audit = harmonize(sources, include_audit=True)
+    if files is not None:
+        import_plan = review_imports(inspect_imports(files))
+    elif import_plan is None:
+        groups = {db: values for db, values in (("Scopus", scopus_files), ("WoS", wos_files)) if values}
+        import_plan = plan_for_sources(groups, modes or {})
+    warnings = list(import_plan["warnings"])
+    selected = import_plan["selected"]
+    merged, report, harmonization_warnings, preprocessing_audit = harmonize(selected, include_audit=True)
+    harmonized = merged
     warnings.extend(harmonization_warnings)
-    final, duplicate_doi_records, deduplication_audit = deduplicate(merged, report, include_audit=True)
+    dimensions_report = pd.DataFrame()
+    crosswalk = range(len(merged))
+    if import_plan.get("combine_dimensions"):
+        merged, crosswalk, dimensions_report = combine_dimensions(merged, selected)
+        unmatched = int(dimensions_report["Status"].ne("Matched").sum())
+        if unmatched:
+            warnings.append(f"{unmatched:,} Dimensions rows had no complementary match. "
+                            "They were retained for normal deduplication.")
+    report["dimensions_pairs"] = len(crosswalk) - len(merged)
+    report["merged_total"] = len(merged)
+    from .linked_tables import source_identity, linked_tables_for
+    final, duplicate_doi_records, deduplication_audit = deduplicate(
+        merged, report, include_audit=True, fallback_identity=source_identity(selected, crosswalk),
+    )
+    row_ids = deduplication_audit.pop("row_ids")
+    if not dimensions_report.empty:
+        dimensions_report["Chronotome_ID"] = [row_ids[i - 1] for i in dimensions_report["Enriched row"]]
+    del merged
     records_before_time_filter = len(final)
+    undated = int(final["Publication Year"].isna().sum())
+    if config["enable_time_filter"] and 0 < undated < len(final):
+        warnings.append(f"The year filter also excludes {undated:,} papers without a usable publication year.")
     final = apply_time_filter(final, config["enable_time_filter"], config["collection_year"], report)
     if final.empty:
         raise ValueError("No records remain. Disable the collection-year filter or check publication years.")
+    coverage = metadata_coverage(harmonized, final, selected, row_ids=row_ids, crosswalk=crosswalk)
+    linked_tables = linked_tables_for(selected, crosswalk, row_ids, final, harmonized=harmonized)
+    del harmonized
+    readiness = dataset_readiness(final, linked_tables)
     table = prisma_table(report)
     text_report = prisma_text_report(report)
     final_years = pd.to_numeric(final["Publication Year"], errors="coerce").dropna()
@@ -212,6 +284,10 @@ def run_ingestion(scopus_files=None, wos_files=None, modes=None, config=None, in
         ("Final records", len(final)),
     ], columns=["Temporal delimitation measure", "Value"])
     files = {
+        "import_manifest.csv": dataframe_csv(import_plan["manifest"]),
+        "dataset_readiness.csv": dataframe_csv(readiness),
+        "dataset_readiness.xlsx": dataframe_excel(readiness, "Dataset readiness"),
+        **coverage_exports(coverage),
         "merged_bibliometric_dataset.csv": dataframe_csv(final),
         "merged_bibliometric_dataset.xlsx": dataframe_excel(final, "Merged deduplicated"),
         "prisma_reporting_counts.csv": dataframe_csv(table),
@@ -230,24 +306,63 @@ def run_ingestion(scopus_files=None, wos_files=None, modes=None, config=None, in
         "temporal_delimitation_audit.csv": dataframe_csv(temporal_audit),
         "prisma_text_report.txt": text_report.encode("utf-8"),
     }
+    if not dimensions_report.empty:
+        files["dimensions_enrichment.csv"] = dataframe_csv(dimensions_report)
+    for name, table_data in linked_tables.items():
+        if not table_data.empty:
+            files[f"linked_tables/{name}.csv"] = dataframe_csv(table_data)
     if not duplicate_doi_records.empty:
         files["duplicate_doi_records_review.csv"] = dataframe_csv(duplicate_doi_records)
-    for source, verification in verifications.items():
-        if modes[source] == "appendage":
-            safe = source.lower().replace(" ", "_")
+    if not import_plan["overlaps"].empty:
+        files["import_overlap.csv"] = dataframe_csv(import_plan["overlaps"])
+    offset = 0
+    for item in selected:
+        additional = [col for col in item["frame"] if col not in item["mapping"]]
+        if additional:
+            # Keep source record order and a join key for reviewing extra identifiers/metadata.
+            raw = item["frame"]
+            keys = [col for col, target in item["mapping"].items() if target in {"Title", "DOI", "Publication Year"}]
+            extra = raw[keys + additional].copy(deep=False)
+            if "Chronotome_ID" in extra:
+                label = "Uploaded Chronotome_ID"
+                while label in extra:
+                    label = "Uploaded " + label
+                extra.rename(columns={"Chronotome_ID": label}, inplace=True)
+            extra.insert(0, "Chronotome_ID", [row_ids[crosswalk[offset + i]] for i in range(len(raw))])
+            files[f"additional_fields/{item['id']}.csv"] = dataframe_csv(extra)
+        offset += len(item["frame"])
+    public_verifications = {}
+    for source in dict.fromkeys(item["database"] for item in selected):
+        parts = [item for item in selected if item["database"] == source]
+        stitch = len(parts) > 1 and all(
+            set(item["frame"]) == set(parts[0]["frame"]) for item in parts[1:]
+        )
+        verification = source_verification(import_plan, source, include_raw=stitch)
+        public_verifications[source] = {
+            key: verification[key] for key in ("files", "summary", "warnings")
+        }
+        if stitch:
+            safe = source.lower()
             files[f"stitched_{safe}_export.csv"] = dataframe_csv(verification["combined"])
             files[f"stitched_{safe}_export.xlsx"] = dataframe_excel(verification["combined"], f"Stitched {source}")
-    _attach_archive(files, "chronotome_ingestion_outputs.zip", include_archive)
-    input_records_by_database = {
-        str(row["Database"]): int(row["Input records"])
-        for row in preprocessing_audit["source_summary"].to_dict("records")
-    }
+        elif len(parts) > 1:
+            warnings.append(f"{source} files have different columns. They were harmonized individually; "
+                            "no combined raw export was created.")
+        del verification
+    input_records_by_database = report["source_counts"]
     input_records_by_source_file: dict[str, dict[str, int]] = {}
     for row in preprocessing_audit["source_files"].to_dict("records"):
         database_files = input_records_by_source_file.setdefault(str(row["Database"]), {})
-        database_files[str(row["Source File"])] = int(row["Input records"])
+        key = str(row["Source File"])
+        database_files[key] = database_files.get(key, 0) + int(row["Input records"])
     metadata = {
         "input_records_by_database": input_records_by_database,
+        "collection": import_plan["collection"],
+        "dimensions_pairs": report["dimensions_pairs"],
+        "linked_table_counts": {name: len(df) for name, df in linked_tables.items()},
+        "coverage_records": coverage.attrs["records"],
+        "coverage_percentages": json.loads(coverage.to_json(orient="split")),
+        "readiness": readiness.to_dict("records"),
         "input_records_by_source_file": input_records_by_source_file,
         "duplicate_groups_fused": int(report.get("duplicate_groups_fused", 0)),
         "cross_database_duplicate_groups": int(report.get("cross_database_duplicate_groups", 0)),
@@ -263,15 +378,13 @@ def run_ingestion(scopus_files=None, wos_files=None, modes=None, config=None, in
         "author_name_sources": deduplication_audit["author_name_sources"].iloc[0].to_dict(),
         "final_provenance_combinations": deduplication_audit["provenance_combinations"].to_dict("records"),
     }
-    public_verifications = {
-        source: {
-            "files": verification["files"],
-            "summary": dict(verification["summary"]),
-            "warnings": list(verification["warnings"]),
-        }
-        for source, verification in verifications.items()
-    }
+    files["project.json"] = project_descriptor(final, linked_tables, metadata, config, csv_exports=files)
+    _attach_archive(files, "chronotome_ingestion_outputs.zip", include_archive)
     return {
+        "import_manifest": import_plan["manifest"], "readiness": readiness, "metadata_coverage": coverage,
+        "limitations": limitations(readiness),
+        "linked_tables": linked_tables, "dimensions_enrichment": dimensions_report,
+        "overlaps": import_plan["overlaps"],
         "processed_data": final, "duplicate_doi_records": duplicate_doi_records, "prisma": report,
         "prisma_table": table, "prisma_text": text_report, "verifications": public_verifications,
         "preprocessing_audit": preprocessing_audit, "deduplication_audit": deduplication_audit,
@@ -281,9 +394,25 @@ def run_ingestion(scopus_files=None, wos_files=None, modes=None, config=None, in
     }
 
 
-def run_entity_resolution(data: pd.DataFrame, alias_json_file=None, include_archive=True):
-    """Resolve institution and country entities and create portable exports."""
-    resolved = resolve_entities(data, alias_json_file=alias_json_file)
+def run_entity_resolution(
+    data: pd.DataFrame,
+    alias_json_file=None,
+    include_archive=True,
+    *,
+    cleaning_decisions: tuple[CleaningDecision, ...] = (),
+    joint_affiliation_credits: Mapping[str, Iterable[str]] | None = None,
+):
+    """Resolve entities and export records, counts and affiliation evidence.
+
+    Joint-affiliation credits map exact cleaned addresses to reviewed additional
+    names. They affect publication credit, not institutional network eligibility.
+    """
+    resolved = apply_cleaning_decisions(
+        resolve_entities(
+            data, alias_json_file=alias_json_file, joint_affiliation_credits=joint_affiliation_credits,
+        ),
+        cleaning_decisions,
+    )
     files = {
         "exploded_affiliations_list.csv": dataframe_csv(resolved["affiliations"]),
         "exploded_affiliations_list.xlsx": dataframe_excel(resolved["affiliations"], "Affiliations"),
@@ -301,14 +430,28 @@ def run_entity_resolution(data: pd.DataFrame, alias_json_file=None, include_arch
     for name, table in (
         ("institution_frequencies.csv", resolved["audit"]["institution_frequencies"]),
         ("country_frequencies.csv", resolved["audit"]["country_frequencies"]),
+        ("unresolved_institutions.csv", resolved["audit"]["unresolved_institutions"]),
+        ("multiple_named_institutions.csv", resolved["audit"]["multiple_named_institutions"]),
         ("alias_collisions.csv", resolved["alias_info"]["collisions"]),
         ("backup_canonicals_ignored.csv", resolved["alias_info"]["backup_ignored"]),
         ("complex_pattern_matches.csv", resolved["audit"]["complex_patterns"]),
     ):
         if not table.empty:
             files[name] = dataframe_csv(table)
+    if not resolved["cleaning_decisions"].empty:
+        files["cleaning_decisions.json"] = serialize_cleaning_decisions(resolved["cleaning_decisions"])
+    if "Chronotome_ID" in data:
+        authors = pd.DataFrame({
+            "Chronotome_ID": data["Chronotome_ID"].array,
+            "Original names": select_author_text(data).array,
+            "Reviewed names": select_author_text(resolved["article_summary"]).array,
+        })
+        files["resolved_authors.csv"] = dataframe_csv(authors)
+        if not resolved["publication_decisions"].empty:
+            files["publication_cleaning_decisions.csv"] = dataframe_csv(resolved["publication_decisions"])
     _attach_archive(files, "chronotome_entity_resolution_outputs.zip", include_archive)
-    return {**resolved, "exports": files}
+    readiness = dataset_readiness(resolved["article_summary"])
+    return {**resolved, "readiness": readiness, "limitations": limitations(readiness), "exports": files}
 
 
 def run_corpus_bibliometrics(
@@ -348,6 +491,7 @@ def run_geographic_bibliometrics(
     min_papers=5, exclude_unknown=True, advanced_min_publications=5,
     citation_top_n=15, network_top_n=30, top_k_edges_per_node=5,
     network_layout_iterations=250, include_archive=True,
+    *, include_outputs=True,
 ):
     """Run notebook Sections 17–18 and create publication-grade in-memory exports."""
     result = geographic_distribution_analysis(
@@ -356,7 +500,10 @@ def run_geographic_bibliometrics(
         impact_top_n=impact_top_n,
         min_papers=min_papers,
         exclude_unknown=exclude_unknown,
+        include_outputs=include_outputs,
     )
+    if not include_outputs:
+        return result
     advanced = advanced_country_analysis(
         result["data"], result["tables"]["country_collaboration_summary"],
         citation_top_n=citation_top_n,
@@ -407,6 +554,7 @@ def run_country_case_study(
     data: pd.DataFrame, exploded_countries: pd.DataFrame,
     country_stats: pd.DataFrame, country_name: str,
     affiliations: pd.DataFrame | None = None,
+    *, include_archive=True,
 ):
     """Run notebook Sections 20–21 for one selected country and export all artifacts."""
     result = country_case_study_analysis(
@@ -428,13 +576,35 @@ def run_country_case_study(
             if isinstance(table, pd.DataFrame) and not table.empty:
                 table.to_excel(writer, index=False, sheet_name=name[:31])
     files[f"Results/{safe_name}_Country_Case_Study.xlsx"] = workbook.getvalue()
-    archive_buffer = io.BytesIO()
-    with zipfile.ZipFile(archive_buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for name, content in files.items():
-            archive.writestr(name, content)
-    files[f"{safe_name}_Chronotome_Case_Study.zip"] = archive_buffer.getvalue()
+    _attach_archive(files, f"{safe_name}_Chronotome_Case_Study.zip", include_archive)
     _release_result_figures(result)
     return {**result, "exports": files}
+
+
+def _run_country_profiles(selection, geographic, affiliations, run_stage):
+    """Share country counts across reports; break ties as in the guided country selector."""
+    from .regions import canonicalize_region_country
+
+    countries = {}
+    if geographic is not None:
+        stats = geographic["tables"]["country_master_stats"]
+        ranked = stats.sort_values(["Articles", "Country"], ascending=[False, True])
+        countries = {canonicalize_region_country(country): country for country in ranked["Country"]}
+        if selection == ("Top country",) and countries:
+            selection = (next(iter(countries)),)
+    for index, name in enumerate(selection, 1):
+        country = countries.get(name)
+        if country is None:
+            run_stage(
+                f"04_cases/{index:03d}", f"Country case study: {name}", run_country_case_study,
+                unavailable="No matching affiliation countries were resolved.",
+            )
+            continue
+        run_stage(
+            f"04_cases/{index:03d}", f"Country case study: {country}", run_country_case_study,
+            geographic["data"], geographic["exploded_countries"], stats, country,
+            affiliations=affiliations, optional=True,
+        )
 
 
 def run_advanced_analyses(data: pd.DataFrame, analyses=None, include_archive=True,
@@ -453,7 +623,7 @@ def run_advanced_analyses(data: pd.DataFrame, analyses=None, include_archive=Tru
     workbook = io.BytesIO()
     with pd.ExcelWriter(workbook, engine="openpyxl") as writer:
         for name, table in result["tables"].items():
-            if isinstance(table, pd.DataFrame) and not table.empty:
+            if isinstance(table, pd.DataFrame):
                 table.to_excel(writer, index=False, sheet_name=name[:31])
     files["Results/advanced_bibliometric_tables.xlsx"] = workbook.getvalue()
     for name, figure in result["figures"].items():
@@ -469,6 +639,10 @@ def _thematic_exports(result: dict, archive_name: str, workbook_name: str,
                       include_archive=True, include_dataset=True) -> dict:
     """Create consistent CSV/XLSX/SVG/PNG/PDF outputs for one thematic stage."""
     files: dict[str, bytes] = {}
+    if "lexical_settings" in result:
+        files["Results/lexical_settings.json"] = json.dumps(
+            result["lexical_settings"], ensure_ascii=False, indent=2,
+        ).encode("utf-8")
     if include_dataset and isinstance(result.get("data"), pd.DataFrame):
         files["Results/thematic_analysis_dataset.csv"] = dataframe_csv(result["data"])
         files["Results/thematic_analysis_dataset.xlsx"] = dataframe_excel(result["data"], "Thematic dataset")
@@ -476,7 +650,7 @@ def _thematic_exports(result: dict, archive_name: str, workbook_name: str,
     with pd.ExcelWriter(workbook, engine="openpyxl") as writer:
         wrote = False
         for name, table in result.get("tables", {}).items():
-            if isinstance(table, pd.DataFrame) and not table.empty:
+            if isinstance(table, pd.DataFrame) and (not table.empty or name.startswith("query_sensitivity_")):
                 files[f"Results/{name}.csv"] = dataframe_csv(table)
                 table.to_excel(writer, index=False, sheet_name=name[:31])
                 wrote = True
@@ -496,10 +670,40 @@ def _thematic_exports(result: dict, archive_name: str, workbook_name: str,
 
 def run_thematic_preprocessing(data: pd.DataFrame, search_string: str, noise_lists: dict,
                                blocklist: set[str], min_df=None, max_df=0.90, include_archive=True,
-                               include_dataset=True):
-    result = thematic_preprocessing(
-        data, search_string, noise_lists, blocklist, min_df=min_df, max_df=max_df,
-    )
+                               include_dataset=True, *, term_merges: Mapping[str, str] | None = None,
+                               variant_candidates: pd.DataFrame | None = None, include_outputs=True,
+                               ngram_mode="source_adjacent", query_mode="exact_phrase",
+                               protected_phrases=(), ranking="term_frequency", thesaurus=None,
+                               compare_query=False, need_vocabulary=False,
+                               vocabulary_sources=None, linked_tables=None):
+    """Merge detected pairs by default; an explicit mapping replaces that selection.
+
+    An empty mapping opts out of all detected merges. The guided review can
+    pass suggest_term_variants(data) from the same unchanged input to avoid
+    scanning the original text again.
+    """
+    texts = vocabulary_frame(data, linked_tables, vocabulary_sources)
+    if compare_query:
+        if not include_outputs or not search_string.strip() or query_mode == "off":
+            raise ValueError("Query comparison needs a lexical report, a retrieval query and an exclusion mode.")
+        if variant_candidates is None:
+            from .term_variants import suggest_term_variants
+            variant_candidates = suggest_term_variants(texts)
+    options = dict(text_input=texts, prose_sources=quoted_prose_sources(linked_tables),
+                   min_df=min_df, max_df=max_df, term_merges=term_merges, variant_candidates=variant_candidates,
+                   ngram_mode=ngram_mode, protected_phrases=protected_phrases, ranking=ranking, thesaurus=thesaurus)
+    result = thematic_preprocessing(data, search_string, noise_lists, blocklist, query_mode=query_mode,
+                                    include_outputs=include_outputs, need_vocabulary=need_vocabulary, **options)
+    result["lexical_settings"]["query_sensitivity"] = bool(compare_query)
+    result["lexical_settings"]["vocabulary_sources"] = normalize_vocabulary_sources(vocabulary_sources)
+    if not include_outputs:
+        return result
+    if compare_query:
+        from .query_sensitivity import query_sensitivity_tables
+        baseline = thematic_preprocessing(data, "", noise_lists, blocklist, query_mode="off",
+                                         make_figures=False, **options)
+        result["tables"].update(query_sensitivity_tables(baseline, result))
+        del baseline
     return _thematic_exports(
         result, "chronotome_thematic_preprocessing_outputs.zip", "thematic_preprocessing_tables.xlsx",
         include_archive, include_dataset,
@@ -507,8 +711,11 @@ def run_thematic_preprocessing(data: pd.DataFrame, search_string: str, noise_lis
 
 
 def run_topic_model_evaluation(data: pd.DataFrame, k_values, min_df=2, max_df=0.95, max_iter=500,
-                               include_archive=True, include_dataset=True):
-    result = topic_model_evaluation(data, k_values, min_df=min_df, max_df=max_df, max_iter=max_iter)
+                               include_archive=True, include_dataset=True, *, include_outputs=True):
+    result = topic_model_evaluation(data, k_values, min_df=min_df, max_df=max_df, max_iter=max_iter,
+                                    include_outputs=include_outputs)
+    if not include_outputs:
+        return result
     return _thematic_exports(
         result, "chronotome_topic_evaluation_outputs.zip", "topic_evaluation_tables.xlsx",
         include_archive, include_dataset,
@@ -516,30 +723,30 @@ def run_topic_model_evaluation(data: pd.DataFrame, k_values, min_df=2, max_df=0.
 
 
 def run_final_topic_models(data: pd.DataFrame, lda_k: int, nmf_k: int, bin_duration=5,
-                           top_words=15, min_df=2, max_df=0.95, include_archive=True):
+                           top_words=15, min_df=2, max_df=0.95, include_archive=True, *,
+                           include_outputs=True, include_agreement=False):
     result = final_topic_models(
         data, lda_k, nmf_k, bin_duration=bin_duration, top_words=top_words,
-        min_df=min_df, max_df=max_df,
+        min_df=min_df, max_df=max_df, include_outputs=include_outputs, include_agreement=include_agreement,
     )
+    if not include_outputs:
+        return result
     return _thematic_exports(result, "chronotome_final_topic_models_outputs.zip", "final_topic_model_tables.xlsx", include_archive)
 
 
 def run_advanced_thematic_analysis(data: pd.DataFrame, cooccurrence_threshold=0.1,
                                    min_country_documents=10, top_countries=20, include_archive=True,
-                                   include_dataset=True):
+                                   include_dataset=True, *, cooccurrence_model="LDA"):
+    """Choose the model for topic intersections only; other indicators use LDA."""
     result = advanced_thematic_analysis(
         data, cooccurrence_threshold=cooccurrence_threshold,
         min_country_documents=min_country_documents, top_countries=top_countries,
+        cooccurrence_model=cooccurrence_model,
     )
     return _thematic_exports(
         result, "chronotome_advanced_thematic_outputs.zip", "advanced_thematic_tables.xlsx",
         include_archive, include_dataset,
     )
-
-
-def prepare_uploaded_thematic_dataset(data: pd.DataFrame):
-    prepared, warnings = prepare_thematic_dataset(data)
-    return {"data": prepared, "warnings": warnings}
 
 
 def _graphml_bytes(graph) -> bytes:
@@ -609,13 +816,106 @@ def run_institutional_analysis(
     )
 
 
+def _regional_workbook(tables: Mapping[str, pd.DataFrame], max_rows: int) -> bytes:
+    """Write large regional network tables without retaining Excel cells in memory."""
+    from openpyxl import Workbook
+    from openpyxl.cell import WriteOnlyCell
+
+    def values(sheet, row):
+        for value in row:
+            if isinstance(value, str):
+                cell = WriteOnlyCell(sheet, value=value)
+                cell.data_type = "s"  # Preserve institution names as text.
+                yield cell
+            else:
+                yield None if pd.isna(value) else value
+
+    workbook = Workbook(write_only=True)
+    for name, table in tables.items():
+        sheet = workbook.create_sheet(name[:31])
+        sheet.freeze_panes = "A2"
+        sheet.append(values(sheet, table.columns))
+        for row in table.head(max_rows).itertuples(index=False, name=None):
+            sheet.append(values(sheet, row))
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def run_regional_analysis(
+    affiliations: pd.DataFrame,
+    countries: Collection[str],
+    *,
+    region_label: str = "Custom region",
+    region_definition: str = "",
+    region_source_url: str = "",
+    include_external: bool = False,
+    publication_type: str = "All",
+    article_country_counts: pd.Series | None = None,
+    palette: str = "Research",
+    min_shared_papers: int = 1,
+    max_institutions_per_paper: int = 50,
+    include_archive: bool = True,
+) -> dict:
+    """Build and export a research network for selected affiliation locations."""
+    from .regional_bibliometrics import regional_analysis
+    from .regional_figures import regional_figures
+
+    result = regional_analysis(
+        affiliations,
+        countries,
+        include_external=include_external,
+        publication_type=publication_type,
+        article_country_counts=article_country_counts,
+        min_shared_papers=min_shared_papers,
+        max_institutions_per_paper=max_institutions_per_paper,
+    )
+    metadata = result["metadata"]
+    metadata.update(
+        region_label=region_label, region_definition=region_definition,
+        region_source_url=region_source_url, palette=palette,
+    )
+    tables = result["tables"]
+    tables["region_members"] = pd.DataFrame({"Country": sorted(metadata["countries"])})
+    tables["region_settings"] = pd.DataFrame([
+        ("Region", region_label),
+        ("Definition", region_definition or "Custom country selection"),
+        ("Membership source", region_source_url),
+        ("Publication scope", publication_type),
+        ("Map palette", palette),
+        ("Includes external partners", include_external),
+        ("Minimum papers per link", min_shared_papers),
+        ("Maximum institutions per paper for network edges", max_institutions_per_paper),
+        ("Interpretation", "Links count publications listing both resolved institutional affiliations."),
+    ], columns=["Setting", "Value"])
+    excel_limit = 1_048_575  # One extra row is reserved for the sheet header.
+    if any(len(table) > excel_limit for table in tables.values()):
+        result["warnings"].append("Some Excel sheets reached the row limit. The CSV files contain all rows.")
+    exports = {f"Results/{name}.csv": dataframe_csv(table) for name, table in tables.items()}
+    exports["Results/regional_analysis_tables.xlsx"] = _regional_workbook(tables, excel_limit)
+    exports["Results/regional_network.graphml"] = _graphml_bytes(result["graph"])
+    result["figures"] = regional_figures(result, region_label, palette=palette)
+    try:
+        for name, figure in result["figures"].items():
+            exports[f"Plots/{name}.png"] = figure_png(figure, dpi=600)
+            exports[f"Plots/{name}.svg"] = figure_svg(figure)
+            exports[f"Plots/{name}.pdf"] = figure_pdf(figure)
+        _attach_archive(exports, "chronotome_regional_analysis.zip", include_archive)
+    finally:
+        _release_result_figures(result)
+    return {**result, "exports": exports}
+
+
 def run_topic_institutional_analysis(
     data: pd.DataFrame, topic, top_n_list=1000, top_n_plot=25,
     max_institutions_per_paper=50, include_archive=True, include_dataset=True,
 ):
     if "Dominant_Topic" not in data.columns:
         raise ValueError("Run the final LDA topic model before topic-level institutional analysis.")
-    topic_frame = data[data["Dominant_Topic"].astype(str) == str(topic)].copy()
+    # CSV readers can infer floats for IDs in a column with missing assignments.
+    topic_ids = pd.to_numeric(data["Dominant_Topic"], errors="coerce")
+    selected_topic = pd.to_numeric(topic, errors="coerce")
+    topic_frame = data.loc[topic_ids.eq(selected_topic).fillna(False)].copy()
     if topic_frame.empty:
         raise ValueError(f"Topic {topic} has no articles.")
     safe_topic = str(topic).replace(".", "_")
@@ -667,15 +967,21 @@ def run_chronotome(
     modes=None,
     config: Mapping[str, object] | None = None,
     ingestion_result: dict | None = None,
+    files=None,
+    import_plan: dict | None = None,
     progress_callback=None,
 ):
-    """Run the canonical staged workflow through community visualization.
+    """Run the selected Chronotome analyses and their prerequisites.
 
     Guided pages call the same stage functions used here. The returned mapping
     contains the final enriched corpus, compact stage summaries, a manifest,
     warnings, downloadable workflow artifacts, metadata, and resolved config.
     """
     config = resolve_config(config)
+    if ingestion_result is not None and any(x is not None for x in (files, import_plan, scopus_files, wos_files)):
+        raise ValueError("Use either the completed ingestion or new inputs, not both.")
+    plan = workflow_plan(config)
+    network_views = config["run_network_backbone"] or config["run_time_machine"]
     stage_summaries: dict[str, dict] = {}
     manifest_rows: list[dict] = []
     warnings: list[str] = []
@@ -697,6 +1003,9 @@ def run_chronotome(
                 if isinstance(result.get(data_key), pd.DataFrame):
                     documents = len(result[data_key])
                     break
+            if documents == "":
+                metadata = result.get("metadata", {})
+                documents = metadata.get("n_documents", metadata.get("regional_papers", metadata.get("unique_papers", "")))
         if result is not None:
             for path, content in result.get("exports", {}).items():
                 if path.lower().endswith(".zip"):
@@ -704,6 +1013,12 @@ def run_chronotome(
                 archive.writestr(f"{stage_key}/{path.lstrip('/')}", content)
                 included_files += 1
             figures = list(result.get("figures", {}).values())
+            if network_views and result.get("map_edges"):
+                # Retain just this map's vector artists until its overlays have been drawn.
+                result["map_figure"] = next((
+                    fig for name, fig in result.get("figures", {}).items()
+                    if name.startswith("Collaboration_Network_Top_") or name == "regional_collaboration_network"
+                ), None)
             if result.get("figure") is not None:
                 figures.append(result["figure"])
             release_figures(figures)
@@ -724,10 +1039,56 @@ def run_chronotome(
         })
         gc.collect()
 
+    def run_stage(key, label, stage, *args, unavailable="", optional=False, detail="", **kwargs):
+        """Record one selected stage, without retaining its serialized artifacts."""
+        if not unavailable:
+            notify(label, "running")
+            try:
+                result = stage(*args, include_archive=False, **kwargs)
+            except ValueError as exc:
+                if not optional:
+                    raise
+                unavailable = str(exc)
+            else:
+                record(key, label, result, detail=detail)
+                notify(label, "complete", detail)
+                return result
+        warnings.append(f"{label} skipped: {unavailable}")
+        record(key, label, None, status="Skipped", detail=unavailable)
+        notify(label, "skipped", unavailable)
+        return None
+
+    def run_network_views(key, scope, result, affiliations=None):
+        if not network_views:
+            return
+        from .batch_network import run_backbone_report, run_time_machine
+
+        if config["run_network_backbone"]:
+            run_stage(
+                f"{key}/backbone", f"Network backbone: {scope}", run_backbone_report, result,
+                method=config["backbone_method"], alpha=config["backbone_alpha"],
+                top_n=config["backbone_top_n"], optional=True,
+            )
+        if config["run_time_machine"]:
+            run_stage(
+                f"{key}/time_machine", f"Time Machine: {scope}", run_time_machine, result,
+                affiliations=affiliations, periods=config["time_machine_periods"], optional=True,
+            )
+        if result is not None:
+            result.pop("map_figure", None)
+
+    def discovery(name, papers, *, ingestion=None, resolution=None, unavailable=""):
+        run_stage(
+            f"50_discovery/{name}", DISCOVERY_REPORTS[name], run_discovery_report, name, papers,
+            settings=config["discovery_settings"].get(name), ingestion=ingestion, resolution=resolution,
+            max_institutions_per_paper=int(config["max_institutions_per_paper"]),
+            optional=True, unavailable=unavailable,
+        )
+
     notify("Data ingestion", "running")
     if ingestion_result is None:
         ingestion = run_ingestion(
-            scopus_files=scopus_files, wos_files=wos_files, modes=modes,
+            scopus_files=scopus_files, wos_files=wos_files, modes=modes, files=files, import_plan=import_plan,
             config={
                 "enable_time_filter": bool(config["enable_time_filter"]),
                 "collection_year": config["collection_year"],
@@ -737,193 +1098,291 @@ def run_chronotome(
     else:
         # Never mutate a guided-page result supplied from session state.
         ingestion = {**ingestion_result, "exports": dict(ingestion_result.get("exports", {}))}
+    del import_plan
     ingestion_data = ingestion["processed_data"]
+    citation_source = config["citation_source"]
+    observations = ingestion.get("linked_tables", {}).get("citation_observations")
+    comparison_summary = []
+    if citation_source == "comparison":
+        comparison, summary = compare_citation_sources(ingestion_data, observations)
+        comparison_summary = summary.to_dict("records")
+        ingestion.setdefault("exports", {}).update(comparison_exports(comparison, summary))
+        del comparison, summary
+    # Keep ingestion exports as the immutable bibliographic record. Projection
+    # happens before entity resolution so every selected analysis sees it.
+    ingestion_data = citation_view(ingestion_data, observations, citation_source)
+    del observations
+    vocabulary_tables = {key: value for key, value in ingestion.get("linked_tables", {}).items()
+                         if key in {"keywords", "classifications"} and config["thematic_vocabulary_sources"]}
+    if plan.thematic:
+        # Retain only quoted source values needed to trace mixed-source prose.
+        linked = ingestion.get("linked_tables", {})
+        if "source_metadata" in linked and "provenance" in linked:
+            records = linked["source_metadata"]
+            fields = ["Title", "Abstract"]
+            quoted = records["Title"].astype("string").str.contains('"', regex=False, na=False)
+            quoted |= records["Abstract"].astype("string").str.contains('"', regex=False, na=False)
+            if quoted.any():
+                vocabulary_tables["source_metadata"] = records.loc[quoted, ["Chronotome_ID", "File ID", *fields]]
+                vocabulary_tables["provenance"] = linked["provenance"][["File ID", "Database"]].drop_duplicates()
+            del records, quoted
+        del linked
     ingestion_documents = len(ingestion_data)
-    record("01_ingestion", "Data ingestion", ingestion)
+    record("01_ingestion", "Data ingestion", ingestion, detail=f"Citations: {SOURCE_LABELS[citation_source]}")
     notify("Data ingestion", "complete", f"{ingestion_documents:,} records")
     ingestion_metadata = dict(ingestion.get("metadata", {}))
+    # Only the source and classification reports need original linked metadata.
+    source_reports = ("database_sensitivity", "diversity")
+    linked_ingestion = {}
+    if any(name in config["discovery_reports"] for name in source_reports):
+        linked_ingestion = {"linked_tables": {
+            key: table for key, table in ingestion.get("linked_tables", {}).items()
+            if (key == "classifications" and "diversity" in config["discovery_reports"])
+            or (key in ("source_metadata", "citation_observations", "provenance")
+                and "database_sensitivity" in config["discovery_reports"])
+        }}
     del ingestion
     gc.collect()
 
     notify("Entity resolution", "running")
     entity = run_entity_resolution(ingestion_data, include_archive=False)
     del ingestion_data
-    entity_data = entity["article_summary"]
-    entity_documents = len(entity_data)
+    processed_data = entity["article_summary"]
+    blocked = entity.get("limitations", {})
+    report = entity.get("readiness")
+    if report is not None:
+        # References, funding and vocabularies may live only in linked tables;
+        # do not drop those counts when refreshing resolved input coverage.
+        original = {r["Analysis"]: r for r in ingestion_metadata.get("readiness", [])}
+        linked_inputs = {"Bibliographic coupling", "Funding analysis", "Thematic text"}
+        analysis_readiness = [
+            original.get(r["Analysis"], r) if r["Analysis"] in linked_inputs else r
+            for r in report.to_dict("records")
+        ]
+        entity["exports"]["analysis_readiness.csv"] = dataframe_csv(pd.DataFrame(analysis_readiness))
+    else:
+        analysis_readiness = ingestion_metadata.get("readiness", [])
     record("02_entity_resolution", "Entity resolution", entity)
-    notify("Entity resolution", "complete", f"{entity_documents:,} articles")
-    del entity
-    gc.collect()
+    notify("Entity resolution", "complete", f"{len(processed_data):,} articles")
+    for name in source_reports:
+        if name in config["discovery_reports"]:
+            discovery(name, processed_data, ingestion=linked_ingestion, resolution=entity)
+    del linked_ingestion
 
-    notify("Corpus and production", "running")
-    corpus = run_corpus_bibliometrics(
-        entity_data, cutoff_year=config["collection_year"],
-        top_n=int(config["top_n"]), min_source_papers=int(config["min_source_papers"]),
-        max_source_title_length=int(config["max_source_title_length"]),
-        include_archive=False,
-    )
-    del entity_data
-    corpus_data = corpus["data"]
-    record("03_corpus_and_production", "Corpus and production", corpus)
-    notify("Corpus and production", "complete")
-    del corpus
-    gc.collect()
+    case_affiliations = entity.get("affiliations") if config["country_case_studies"] else None
 
-    notify("Geographic analysis", "running")
-    geographic = run_geographic_bibliometrics(
-        corpus_data, min_papers=int(config["country_min_papers"]),
-        advanced_min_publications=int(config["country_min_papers"]),
-        include_archive=False,
-    )
-    del corpus_data
-    geographic_data = geographic["data"]
-    record("04_geographic_analysis", "Geographic analysis", geographic)
-    notify("Geographic analysis", "complete")
-    processed_data = geographic_data
-    del geographic
-    gc.collect()
+    # Run regions while the exploded affiliation table is still available.
+    # Do not keep it alive throughout text modelling and unrelated analyses.
+    if config["regional_networks"]:
+        from .regions import REGION_PRESETS
 
-    notify("Advanced evaluative analyses", "running")
-    advanced = run_advanced_analyses(
-        geographic_data, include_archive=False, include_dataset=False
-    )
-    record("05_advanced_evaluative", "Advanced evaluative analyses", advanced)
-    notify("Advanced evaluative analyses", "complete")
-    del advanced
-    gc.collect()
+        affiliations = entity["affiliations"]
+        counts = processed_data.get("Country_Count")
+        if counts is not None and "Article_Index" in processed_data:
+            counts = pd.Series(counts.array, index=processed_data["Article_Index"], copy=False)
+        del entity
+        for region, scope in config["regional_networks"]:
+            preset = REGION_PRESETS[region]
+            region_key = f"40_regional/{region}/{scope}"
+            regional = run_stage(
+                region_key, f"Regional networks: {region} · {scope}",
+                run_regional_analysis, affiliations, preset.countries,
+                unavailable=blocked.get("Regional analysis", ""),
+                region_label=region, region_definition=preset.description,
+                region_source_url=preset.source_url, publication_type=scope,
+                article_country_counts=counts,
+                max_institutions_per_paper=int(config["max_institutions_per_paper"]),
+                optional=True,
+            )
+            run_network_views(region_key, f"{region} · {scope}", regional, affiliations)
+            del regional
+        del counts, affiliations
+    else:
+        del entity
+
+    if plan.corpus:
+        corpus = run_stage(
+            "03_corpus_and_production", "Corpus and production", run_corpus_bibliometrics,
+            processed_data, cutoff_year=config["collection_year"], top_n=int(config["top_n"]),
+            min_source_papers=int(config["min_source_papers"]),
+            max_source_title_length=int(config["max_source_title_length"]),
+        )
+        processed_data = corpus["data"]
+        del corpus
+
+    if plan.geographic:
+        no_countries = "Country_Count" in processed_data and not processed_data["Country_Count"].gt(0).any()
+        geographic = run_stage(
+            "04_geographic_analysis", "Countries & collaboration", run_geographic_bibliometrics,
+            processed_data, min_papers=int(config["country_min_papers"]),
+            advanced_min_publications=int(config["country_min_papers"]),
+            include_outputs=config["run_geographic"],
+            detail="" if config["run_geographic"] else "Country counts for the selected case studies only.",
+            unavailable="No affiliation countries were resolved." if no_countries else "",
+        )
+        if geographic is not None:
+            processed_data = geographic["data"]
+        if config["country_case_studies"]:
+            _run_country_profiles(config["country_case_studies"], geographic, case_affiliations, run_stage)
+        del geographic
+    del case_affiliations
+
+    if config["advanced_analyses"]:
+        # Source-impact measures need year-normalized citations, not corpus plots.
+        if (set(config["advanced_analyses"]) & {"summary", "bradford", "hot", "landscape"}
+                and not plan.corpus and not plan.geographic):
+            processed_data, _, score_warnings = add_internal_mncs(processed_data)
+            warnings.extend(score_warnings)
+        available = tuple(name for name in config["advanced_analyses"] if f"advanced-{name}" not in blocked)
+        for name in config["advanced_analyses"]:
+            if name not in available:
+                warnings.append(f"{ADVANCED_ANALYSES[name]} skipped: " + blocked[f"advanced-{name}"])
+        run_stage(
+            "05_advanced_evaluative", "Citation & source analyses", run_advanced_analyses,
+            processed_data, analyses=available, include_dataset=False,
+            unavailable="" if available else "No selected reports have the required metadata.",
+            detail=", ".join(available),
+        )
 
     thematic_input = None
     thematic_final_data = None
-    notify("Thematic preprocessing", "running")
-    try:
-        thematic_preprocessed = run_thematic_preprocessing(
-            geographic_data, "", DEFAULT_NOISE_LISTS, DEFAULT_BLOCKLIST_PHRASES,
-            min_df=config["thematic_min_df"], include_archive=False,
-            include_dataset=False,
+    lexical_vocab = None
+    upstream_lexical_settings = None
+    map_settings = {"term_source": "concepts", **(config["term_map_config"] or {})}
+    lexical_map = config["run_term_map"] and map_settings["term_source"] in {"concepts", "lexical"}
+    if plan.thematic:
+        export_text = config["run_thematic_preprocessing"]
+        text = run_stage(
+            "06_thematic_preprocessing", "Thematic preprocessing", run_thematic_preprocessing,
+            processed_data, config["thematic_search_string"], DEFAULT_NOISE_LISTS, DEFAULT_BLOCKLIST_PHRASES,
+            min_df=config["thematic_min_df"], max_df=config["thematic_max_df"], include_outputs=export_text,
+            vocabulary_sources=config["thematic_vocabulary_sources"], linked_tables=vocabulary_tables,
+            **{name: config[f"thematic_{name}"] for name in (
+                "ngram_mode", "protected_phrases", "query_mode", "ranking", "thesaurus", "compare_query")},
+            need_vocabulary=lexical_map and not export_text,
+            include_dataset=export_text and not plan.topics, optional=True,
+            detail="" if export_text else "Required text preparation only; no n-gram reports or word clouds.",
         )
-        thematic_input = thematic_preprocessed["data"]
-        record("06_thematic_preprocessing", "Thematic preprocessing", thematic_preprocessed)
-        notify("Thematic preprocessing", "complete")
-        del thematic_preprocessed
-        gc.collect()
+        if text is not None:
+            thematic_input = text["data"]
+            upstream_lexical_settings = text.get("lexical_settings")
+            if lexical_map:
+                frequency = text.get("tables", {}).get("combined_ngram_frequency")
+                lexical_vocab = frequency["ngram"] if frequency is not None else text.get("lexical_vocabulary")
+            if not plan.topics:
+                processed_data = thematic_input
+        del text
 
-        notify("Automatic topic evaluation", "running")
-        topic_evaluation = run_topic_model_evaluation(
-            thematic_input, config["topic_k_values"],
-            min_df=int(config["topic_model_min_df"]), include_archive=False,
+    del vocabulary_tables
+    if plan.topics:
+        export_models = config["run_topic_models"]
+        model_detail = "" if export_models else "Required for topic assignments; no model reports."
+        evaluation = run_stage(
+            "07_topic_evaluation", "Automatic topic evaluation", run_topic_model_evaluation,
+            thematic_input, config["topic_k_values"], min_df=int(config["topic_model_min_df"]),
+            include_outputs=export_models, optional=True, detail=model_detail,
+            unavailable="No preprocessed text is available." if thematic_input is None else "",
         )
-        best_k = topic_evaluation["best_k"]
-        best_nmf_k = topic_evaluation["best_nmf_k"]
-        record("07_topic_evaluation", "Automatic topic evaluation", topic_evaluation)
-        notify(
-            "Automatic topic evaluation", "complete",
-            f"LDA k={best_k}; NMF k={best_nmf_k}",
+        topic_counts = (evaluation["best_k"], evaluation["best_nmf_k"]) if evaluation is not None else (None, None)
+        del evaluation
+        model = run_stage(
+            "08_final_topic_models", "Final LDA/NMF topic models", run_final_topic_models,
+            thematic_input, *topic_counts, bin_duration=int(config["topic_bin_duration"]),
+            min_df=int(config["topic_model_min_df"]), include_outputs=export_models, optional=True,
+            include_agreement=config["run_topic_agreement"],
+            detail=f"LDA k={topic_counts[0]}; NMF k={topic_counts[1]}. {model_detail}".rstrip(),
+            unavailable="Topic evaluation did not produce model sizes." if topic_counts[0] is None else "",
         )
-        del topic_evaluation
-        gc.collect()
+        if model is not None:
+            thematic_final_data = processed_data = model["data"]
+            thematic_input = None
+        if config["run_topic_agreement"]:
+            from .batch_agreement import run_topic_agreement
 
-        notify("Final topic models", "running")
-        thematic_final = run_final_topic_models(
-            thematic_input, best_k, best_nmf_k,
-            bin_duration=int(config["topic_bin_duration"]),
-            min_df=int(config["topic_model_min_df"]),
-            include_archive=False,
-        )
-        thematic_input = None
-        thematic_final_data = thematic_final["data"]
-        record("08_final_topic_models", "Final LDA/NMF topic models", thematic_final)
-        notify("Final topic models", "complete")
-        processed_data = thematic_final_data
-        del thematic_final
-        gc.collect()
-
-        notify("Advanced thematic analyses", "running")
-        thematic_advanced = run_advanced_thematic_analysis(
-            thematic_final_data, include_archive=False, include_dataset=False
-        )
-        record("09_advanced_thematic", "Advanced thematic analyses", thematic_advanced)
-        notify("Advanced thematic analyses", "complete")
-        del thematic_advanced
-        gc.collect()
-    except ValueError as exc:
-        detail = f"Thematic branch skipped after an analysis constraint: {exc}"
-        warnings.append(detail)
-        record("06_thematic_status", "Thematic analysis", None, status="Skipped", detail=detail)
-        notify("Thematic analysis", "skipped", str(exc))
-        thematic_input = None
-        gc.collect()
-
-    if thematic_final_data is not None and bool(config["run_topic_institutional"]):
-        topics = sorted(thematic_final_data["Dominant_Topic"].dropna().unique(), key=lambda value: str(value))
-        for topic in topics:
-            label = f"Topic {topic} institutional network"
-            notify(label, "running")
-            try:
-                topic_result = run_topic_institutional_analysis(
-                    thematic_final_data, topic,
-                    top_n_plot=min(25, int(config["institutional_top_n_plot"])),
-                    max_institutions_per_paper=int(config["max_institutions_per_paper"]),
-                    include_archive=False, include_dataset=False,
-                )
-                safe_topic = str(topic).replace(".", "_")
-                record(f"10_topic_{safe_topic}_institutions", label, topic_result)
-                notify(label, "complete")
-                del topic_result
-                gc.collect()
-            except ValueError as exc:
-                detail = str(exc)
-                record(f"10_topic_{topic}_status", label, None, status="Skipped", detail=detail)
-                warnings.append(f"{label} skipped: {detail}")
-                notify(label, "skipped", detail)
-
-    analysis_data = processed_data
-    del geographic_data
-    thematic_final_data = None
-    gc.collect()
-
-    analysis_names = ("Global_All", "Global_MCP", "Global_SCP", "EU_All", "EU_MCP", "EU_SCP")
-    for index, analysis_name in enumerate(analysis_names, 1):
-        label = f"Institutional analysis: {analysis_name}"
-        notify(label, "running")
-        try:
-            institutional = run_institutional_analysis(
-                analysis_data, analysis_name=analysis_name,
-                top_n_plot=int(config["institutional_top_n_plot"]),
-                max_institutions_per_paper=int(config["max_institutions_per_paper"]),
-                include_archive=False, include_dataset=False,
+            run_stage(
+                "08_topic_agreement", "LDA and NMF topic agreement", run_topic_agreement, model,
+                optional=True, unavailable="No fitted topics are available." if model is None else "",
             )
-            record(f"{20 + index:02d}_institutional_{analysis_name}", label, institutional)
-            notify(label, "complete")
-        except ValueError as exc:
-            detail = str(exc)
-            record(f"{20 + index:02d}_institutional_{analysis_name}", label, None, status="Skipped", detail=detail)
-            warnings.append(f"{label} skipped: {detail}")
-            notify(label, "skipped", detail)
+        del model
+
+    if config["run_advanced_thematic"]:
+        run_stage(
+            "09_advanced_thematic", "Advanced thematic analyses", run_advanced_thematic_analysis,
+            thematic_final_data, include_dataset=False, optional=True,
+            cooccurrence_model=config["topic_cooccurrence_model"],
+            cooccurrence_threshold=config["topic_cooccurrence_threshold"],
+            detail=f"{config['topic_cooccurrence_model']} co-occurrence above {config['topic_cooccurrence_threshold']:g}",
+            unavailable="No topic assignments are available." if thematic_final_data is None else "",
+        )
+
+    if config["run_term_map"]:
+        from .term_mapping import run_term_map
+
+        if map_uses_thematic_input(config):
+            map_data = thematic_input if thematic_input is not None else thematic_final_data
+        else:
+            map_data = processed_data
+        run_stage(
+            "11_term_mapping", "VOS term mapping", run_term_map, map_data, optional=True,
+            config=map_settings, text_column=config["term_map_text_field"], lexical_vocabulary=lexical_vocab,
+            lexical_settings=upstream_lexical_settings if lexical_map else None,
+            unavailable="No preprocessed text is available." if map_data is None else "",
+        )
+        del map_data
+    # Reuse aligned text and topic assignments. Raw metadata remains sufficient
+    # for the other discovery reports even if a model could not be fitted.
+    for name in config["discovery_reports"]:
+        if name in source_reports:
             continue
+        needs_topics = name == "radar" and config["discovery_settings"].get(name, {}).get("entity") in ("lda", "nmf")
+        unavailable = "No topic assignments are available." if needs_topics and thematic_final_data is None else ""
+        discovery(name, thematic_input if thematic_input is not None else processed_data, unavailable=unavailable)
+    del thematic_input
 
-        community_label = f"Community visualization: {analysis_name}"
-        notify(community_label, "running")
-        try:
-            top_n = (
-                int(config["community_top_n_global"])
-                if analysis_name.startswith("Global") else int(config["community_top_n_eu"])
+    if config["run_topic_institutional"]:
+        missing_institutions = blocked.get("Institutional analysis")
+        topics = () if thematic_final_data is None or missing_institutions else sorted(
+            thematic_final_data["Dominant_Topic"].dropna().unique(), key=lambda value: str(value)
+        )
+        if not len(topics):
+            run_stage(
+                "10_topic_institutions", "Topic institutional networks", run_topic_institutional_analysis,
+                unavailable=missing_institutions or "No assigned LDA topics are available.",
             )
-            community = run_institutional_community_visualization(
-                institutional, top_n_to_plot=top_n, include_archive=False,
+        for topic in topics:
+            safe_topic = str(topic).replace(".", "_")
+            run_stage(
+                f"10_topic_{safe_topic}_institutions", f"Topic {topic} institutional network",
+                run_topic_institutional_analysis, thematic_final_data, topic,
+                top_n_plot=min(25, int(config["institutional_top_n_plot"])),
+                max_institutions_per_paper=int(config["max_institutions_per_paper"]),
+                include_dataset=False, optional=True,
             )
-            record(f"{30 + index:02d}_communities_{analysis_name}", community_label, community)
-            notify(community_label, "complete")
-            del community
-        except ValueError as exc:
-            detail = str(exc)
-            record(f"{30 + index:02d}_communities_{analysis_name}", community_label, None, status="Skipped", detail=detail)
-            warnings.append(f"{community_label} skipped: {detail}")
-            notify(community_label, "skipped", detail)
-        finally:
-            del institutional
-            gc.collect()
+    del thematic_final_data
 
-    del analysis_data
+    no_institutions = ("Institutions_Extracted" in processed_data
+                       and not processed_data["Institutions_Extracted"].str.len().gt(0).any())
+    for index, analysis_name in enumerate(GLOBAL_INSTITUTIONAL_MODES, 1):
+        if analysis_name not in config["institutional_networks"]:
+            continue
+        network_key = f"{20 + index:02d}_institutional_{analysis_name}"
+        institutional = run_stage(
+            network_key, f"Institutional networks: {analysis_name}",
+            run_institutional_analysis, processed_data, analysis_name=analysis_name,
+            unavailable="No institutional affiliations were resolved." if no_institutions else "",
+            top_n_plot=int(config["institutional_top_n_plot"]),
+            max_institutions_per_paper=int(config["max_institutions_per_paper"]),
+            include_dataset=False, optional=True,
+        )
+        run_network_views(network_key, analysis_name, institutional)
+        if config["run_communities"]:
+            run_stage(
+                f"{30 + index:02d}_communities_{analysis_name}", f"Community visualization: {analysis_name}",
+                run_institutional_community_visualization, institutional,
+                top_n_to_plot=int(config["community_top_n_global"]), optional=True,
+                unavailable="No institutional network is available." if institutional is None else "",
+            )
+        del institutional
     gc.collect()
 
     manifest = pd.DataFrame(manifest_rows)
@@ -931,14 +1390,26 @@ def run_chronotome(
     archive.writestr("00_Workflow_Summary/full_workflow_manifest.xlsx", manifest_excel)
     archive.writestr("00_Workflow_Summary/full_workflow_manifest.csv", dataframe_csv(manifest))
     archive.writestr(
+        "00_Workflow_Summary/selected_outputs.json",
+        json.dumps({key: config[key] for key in WORKFLOW_DEFAULTS}, indent=2) + "\n",
+    )
+    if upstream_lexical_settings is not None:
+        # Record the effective rules even if only a downstream map or topic model was requested.
+        archive.writestr("00_Workflow_Summary/lexical_settings.json",
+                         json.dumps(upstream_lexical_settings, indent=2, ensure_ascii=False) + "\n")
+        included_files += 1
+    archive.writestr(
         "00_Workflow_Summary/README.txt",
         (
-            "Chronotome complete background workflow\n"
-            "Includes ingestion through institutional community visualization.\n"
-            "Each stage folder contains its Excel/CSV tables, publication-grade plots, and network files.\n"
+            "Chronotome workflow results\n"
+            f"Citation source: {SOURCE_LABELS[citation_source]}. "
+            "Comparison uses primary counts for the analytical reports. "
+            "Repeated observations are never summed.\n"
+            "The manifest lists the selected analyses, required preparation, and any stages skipped.\n"
+            "Each analysis folder contains the available results for that selection.\n"
         ).encode("utf-8"),
     )
-    included_files += 3
+    included_files += 4
     archive.close()
     exports = {
         "chronotome_complete_background_workflow.zip": archive_buffer.getvalue(),
@@ -954,6 +1425,9 @@ def run_chronotome(
             "documents": len(processed_data),
             "final_rss_mb": round(_rss_megabytes(), 1),
             "ingestion": ingestion_metadata,
+            "citation_source": citation_source,
+            "citation_comparison": comparison_summary,
+            "analysis_readiness": analysis_readiness,
         },
         "config": config,
     }

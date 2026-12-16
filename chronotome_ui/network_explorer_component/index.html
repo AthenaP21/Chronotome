@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Institutional collaboration network</title>
+<style>
+  * {box-sizing:border-box} html,body{margin:0;padding:0;font:14px/1.4 system-ui,sans-serif}
+  main{color:var(--text,#24332e);background:var(--bg,transparent)}
+  #chart svg{display:block;background:#fff;width:100%;height:auto}
+  #chart svg *{stroke-linejoin:round;stroke-linecap:butt}
+  #chart .ct-muted-node{opacity:.15!important}
+  #chart .ct-muted-label{opacity:.32!important}
+  #chart .ct-hidden{display:none!important}
+  .controls{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.7rem 0 .2rem}
+  .controls[hidden]{display:none}
+  select{font:inherit;color:var(--text);background:var(--surface);border:1px solid #858b89;border-radius:5px;max-width:100%;padding:.3rem}
+  #legend{display:flex;flex-wrap:wrap;gap:.35rem .85rem;margin:.45rem 0}
+  #legend:empty,#detail:empty{display:none} .key{display:inline-flex;align-items:center;gap:.3rem}
+  .swatch{width:1.5rem;border-top:3px solid} #detail{margin:.35rem 0}
+  #link-tip{position:fixed;z-index:2;pointer-events:none;max-width:min(25rem,calc(100vw - 16px));
+    padding:.45rem .65rem;border:1px solid #668079;border-radius:6px;background:#17352f;color:#fff;
+    font-size:.85rem;line-height:1.4;overflow-wrap:anywhere}
+  #tip-pair{display:block} #tip-metric{white-space:pre-line}
+  #map-help{margin:.4rem 0;color:inherit;font-size:.88rem}
+</style></head><body><main>
+<div id="chart" aria-label="Institutional collaboration network"></div>
+<div id="link-tip" role="tooltip" hidden><strong id="tip-pair"></strong><span id="tip-metric"></span></div>
+<div id="legend" aria-label="Period comparison legend"></div>
+<p id="map-help">Hover over a link for counts. Click or select a link to see its papers.</p>
+<div class="controls"><label for="links">Inspect a link</label><select id="links" aria-describedby="map-help"></select></div>
+<p id="detail" role="status" aria-live="polite"></p>
+</main><script src="explorer.js"></script></body></html>

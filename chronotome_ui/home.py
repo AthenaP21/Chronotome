@@ -7,54 +7,37 @@ from chronotome_ui.navigation import navigate_to_page
 
 def render_home():
     """Render project context, outputs, archive information, and citation."""
-    st.title("Chronotome: A Reproducible Bibliometric Workflow")
-    st.markdown(
-        "Chronotome is an end-to-end, reproducible workflow for bibliometric and "
-        "scientometric analysis using **Scopus** and **Web of Science** exports."
+    st.title("Chronotome")
+    st.write(
+        "Combine bibliographic exports from Scopus, Web of Science, PubMed, Dimensions or OpenAlex. "
+        "You can also match the columns in your own table to Chronotome fields."
     )
-
-    st.markdown("### Outputs")
-    first, second, third = st.columns(3)
-    with first:
-        st.markdown("#### Merged research corpus")
-        st.write("A harmonized and deduplicated bibliographic dataset, exportable as CSV and Excel.")
-    with second:
-        st.markdown("#### Transparent screening")
-        st.write("PRISMA-style counts from identification through deduplication to the included dataset.")
-    with third:
-        st.markdown("#### Reproducible analyses")
-        st.write("Country, journal, impact, thematic, and collaboration analyses with PNG, SVG, and PDF figures.")
-
-    st.info(
-        "Start with **Data ingestion** to load and verify Scopus or Web of Science exports."
-    )
+    guided, batch = st.columns(2)
+    with guided:
+        st.subheader("Guided analysis")
+        st.write("Review duplicates and affiliations, then choose which publications, topics or networks to explore.")
+        if st.button("Start data ingestion", type="primary"):
+            navigate_to_page("Data ingestion")
+    with batch:
+        st.subheader("Full workflow")
+        st.write("Choose reports and maps in advance. Download the prepared data, tables and figures in one ZIP.")
+        if st.button("Open Full workflow"):
+            navigate_to_page("Full workflow")
 
     st.divider()
-    st.markdown("## Open-science release (Zenodo)")
+    st.subheader("Working with a prepared corpus")
     st.markdown(
-        "Chronotome is part of the **Chronotome / Open Bibliometrics** open-science release "
-        "archived on Zenodo."
+        "After **Entity resolution**, open **Thematic analysis** for words and topics, "
+        "**Institutional networks** or **Regional networks** for collaborations, or "
+        "**Research discovery** to compare sources and periods. For country statistics, "
+        "run **Corpus & production** first."
     )
-    st.link_button("Open Zenodo record (DOI 10.5281/zenodo.17514930)", "https://doi.org/10.5281/zenodo.17514930")
-
-    archive, resource = st.columns([1, 1])
-    with archive:
-        st.markdown("### What the archive contains")
-        st.write("The reproducible workflow and supporting resources.")
-    with resource:
-        st.markdown("### Curated entity resolution")
-        st.write(
-            "`institutions.json` provides the curated institution alias map used by Chronotome's "
-            "entity-resolution step. It is bundled with this app."
-        )
-
-    st.markdown("### Suggested citation")
+    st.divider()
+    st.subheader("Citing Chronotome")
     st.code(
         "Popescu-Apreutesei, L.-E., & Iosupescu, M.-S. (2025). "
         "Chronotome. Zenodo. https://doi.org/10.5281/zenodo.17514930",
         language=None,
     )
 
-    st.divider()
-    if st.button("Start data ingestion", type="primary"):
-        navigate_to_page("Data ingestion")
+    st.link_button("Open the Zenodo record", "https://doi.org/10.5281/zenodo.17514930")
