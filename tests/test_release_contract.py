@@ -82,11 +82,35 @@ class WorkflowContractTests(unittest.TestCase):
 
         with (ROOT / "pyproject.toml").open("rb") as metadata:
             version = tomllib.load(metadata)["project"]["version"]
-        self.assertEqual(version, "2.0.0")
+        self.assertEqual(version, "2.0.1")
         self.assertEqual(chronotome.__version__, version)
         # pip check alone does not detect an incompatible NumPy/Arrow binary pair.
         frame = pd.DataFrame({"Cited by": pd.array([0, None], dtype="Int64")})
         pd.testing.assert_frame_equal(pa.Table.from_pandas(frame).to_pandas(), frame)
+
+    def test_home_downloads_bundled_guide_and_cites_all_software_versions(self):
+        from chronotome_ui import home
+
+        with patch.object(home, "st") as ui:
+            ui.columns.side_effect = lambda count: [ui] * count
+            ui.button.return_value = False
+            home.render_home()
+
+        ui.download_button.assert_called_once()
+        download = ui.download_button.call_args.kwargs
+        self.assertEqual(download["file_name"], "Chronotome_Technical_Guide.pdf")
+        self.assertEqual(download["mime"], "application/pdf")
+        self.assertTrue(download["data"]().startswith(b"%PDF-"))
+        self.assertEqual(download["on_click"], "ignore")
+        text = "\n".join(call.args[0] for call in ui.markdown.call_args_list)
+        for expected in (
+            "https://doi.org/10.5281/zenodo.22646134",
+            "[Popescu, Lilia](https://orcid.org/0009-0000-0276-2285)",
+            "[Iosupescu, Mihai-Sorin](https://orcid.org/0009-0009-2248-9875)",
+            "[Computer software]", "https://chronotome.aptivium.com/",
+            f"https://pypi.org/project/chronotome/{chronotome.__version__}/",
+        ):
+            self.assertIn(expected, text)
 
     def test_one_public_full_workflow_and_strict_config(self):
         self.assertIs(chronotome.run_chronotome, chronotome_core.run_chronotome)

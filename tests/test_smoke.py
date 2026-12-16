@@ -2,6 +2,8 @@
 
 import io
 import json
+from pathlib import Path
+import tomllib
 import zipfile
 import unittest
 from contextlib import redirect_stderr
@@ -42,6 +44,17 @@ class JsonUpload(io.BytesIO):
 
 
 class ChronotomeLocalLauncherTest(unittest.TestCase):
+    def test_upload_limit_matches_checkout_and_respects_user_override(self):
+        config_path = Path(__file__).resolve().parents[1] / ".streamlit" / "config.toml"
+        limit = tomllib.loads(config_path.read_text(encoding="utf-8"))["server"]["maxUploadSize"]
+        self.assertEqual(limit, 1024)
+        key = "STREAMLIT_SERVER_MAX_UPLOAD_SIZE"
+        for supplied, expected in (({}, str(limit)), ({key: "128"}, "128")):
+            with self.subTest(supplied=supplied), patch.dict("os.environ", supplied, clear=True):
+                with patch("chronotome.cli.subprocess.call", return_value=0) as launch:
+                    chronotome_cli.main([])
+                self.assertEqual(launch.call_args.kwargs["env"][key], expected)
+
     def test_launcher_forces_loopback_without_shell_execution(self):
         with patch("chronotome.cli.subprocess.call", return_value=0) as launch:
             exit_code = chronotome_cli.main(["--port", "8601", "--no-browser"])

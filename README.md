@@ -4,7 +4,9 @@ Chronotome prepares and analyzes bibliographic exports from Scopus, Web of Scien
 
 - PyPI: [pypi.org/project/chronotome](https://pypi.org/project/chronotome/)
 - Source code: [github.com/AthenaP21/Chronotome](https://github.com/AthenaP21/Chronotome)
-- Zenodo record: [doi.org/10.5281/zenodo.22646135](https://doi.org/10.5281/zenodo.22646135)
+- Hosted application: [chronotome.aptivium.com](https://chronotome.aptivium.com/)
+- Technical guide: [Download the PDF for Chronotome 2.0.0](https://github.com/AthenaP21/Chronotome/raw/v2.0.1/chronotome_ui/Chronotome_Technical_Guide.pdf)
+- Zenodo software record (all versions): [10.5281/zenodo.22646134](https://doi.org/10.5281/zenodo.22646134)
 
 ## Install Chronotome
 
@@ -132,7 +134,7 @@ In the guided workflow, upload your database exports in **Data ingestion**. Each
 
 ### Home
 
-Choose guided analysis or a batch run. The home page also includes the suggested citation and the Zenodo record.
+Choose guided analysis or a batch run. Download the bundled 42-page technical guide for Chronotome 2.0.0 or copy the all-versions software citation. The guide is available offline after installation.
 
 ### Local installation
 
@@ -310,6 +312,8 @@ Enable **VOS term map** and choose the term source. A keyword-only or noun-phras
 ## Input files
 
 AutoDetect reads exported files locally. It does not query databases or require API keys. The file contents determine the format; identifiers and field names help identify the source. Renaming a file does not change either decision.
+
+The local app defaults to 1 GiB (1,024 MiB) per bibliographic file in both Data ingestion and Full workflow. Set `STREAMLIT_SERVER_MAX_UPLOAD_SIZE` in MiB before launching `chronotome` to change this limit. Large files can require several times their size in memory. The Python API does not use Streamlit's upload limit. Separate safety limits apply to saved ingestion ZIPs (256 MiB) and XLSX contents (512 MiB uncompressed).
 
 | Source | Export examples |
 |---|---|
@@ -633,11 +637,11 @@ print(bursts["bursts"].head())
 
 For the other reports, use `discover_partnerships` and `partnership_papers` in `chronotome_core.partnerships`, `run_lineages` and `lineage_evidence` in `chronotome_core.lineages`, and `run_diversity` and `category_papers` in `chronotome_core.diversity`. Pass `linked_tables=ingestion["linked_tables"]` for linked classifications. For an existing institutional network, pass its full graph and displayed map edges to `network_backbone` in `chronotome_core.network_backbone`.
 
-## Citation
+## Cite Chronotome (all versions)
 
-```text
-Popescu, L., & Iosupescu, M.-S. (2026). Chronotome: An open-source Python library for bibliometric analysis and network visualization (Version v1) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.22646135
-```
+[Popescu, Lilia](https://orcid.org/0009-0000-0276-2285), & [Iosupescu, Mihai-Sorin](https://orcid.org/0009-0009-2248-9875). (2026). *Chronotome: An open-source Python library for bibliometric analysis and network visualization* [Computer software]. Zenodo. [https://doi.org/10.5281/zenodo.22646134](https://doi.org/10.5281/zenodo.22646134)
+
+Zenodo published v1 on September 7, 2026. This DOI covers all versions of the software.
 
 ## Security
 

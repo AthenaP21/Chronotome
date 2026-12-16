@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from importlib.resources import as_file, files
+import os
 import subprocess
 import sys
 
@@ -57,4 +58,7 @@ def main(argv: list[str] | None = None) -> int:
             f"--server.headless={'true' if options.no_browser else 'false'}",
             *_DARK_THEME_ARGS,
         ]
-        return subprocess.call(command)
+        # Installed launches don't have the checkout's .streamlit/config.toml.
+        env = os.environ.copy()
+        env.setdefault("STREAMLIT_SERVER_MAX_UPLOAD_SIZE", "1024")
+        return subprocess.call(command, env=env)

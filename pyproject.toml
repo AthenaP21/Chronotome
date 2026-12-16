@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "chronotome"
-version = "2.0.0"
+version = "2.0.1"
 description = "A reproducible local workflow for bibliographic data preparation and analysis."
 readme = "README.md"
 authors = [
-    { name = "L.-E. Popescu-Apreutesei" },
-    { name = "M.-S. Iosupescu" },
+    { name = "Lilia Popescu" },
+    { name = "Mihai-Sorin Iosupescu" },
 ]
 license = "MIT"
 license-files = ["LICENSE"]
@@ -48,6 +48,8 @@ chronotome = "chronotome.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/AthenaP21/Chronotome"
+"Hosted application" = "https://chronotome.aptivium.com/"
+"Software DOI" = "https://doi.org/10.5281/zenodo.22646134"
 Repository = "https://github.com/AthenaP21/Chronotome"
 Issues = "https://github.com/AthenaP21/Chronotome/issues"
 
@@ -58,6 +60,7 @@ include = ["chronotome", "chronotome.*", "chronotome_core", "chronotome_core.*",
 chronotome_core = ["institutions.json"]
 chronotome_ui = [
     "chronotome-logo.png",
+    "Chronotome_Technical_Guide.pdf",
     "network_explorer_component/*.html", "network_explorer_component/*.js",
     "lineages_component/*.html", "lineages_component/*.js",
     "term_map_component/*.html", "term_map_component/*.js",
