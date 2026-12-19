@@ -39,6 +39,58 @@ class SourceSelectorTests(unittest.TestCase):
         button(app, "Inspect uploaded files").click().run()
         self.assertFalse(app.exception)
 
+    def _duplicate_uploads(self, page):
+        app = self.page(page)
+        abstract = " ".join(f"term{n}" for n in range(25))
+        self.inspect(app, [
+            upload("s", "Title,Year,DOI,EID,Cited by,Abstract,Affiliations\n"
+                   f'Article,2020,10.1000/a,2-s2.0-123,7,{abstract},"University of Oxford, UK"\n'),
+            upload("w", "TI\tPY\tDI\tUT\tTC\tAB\tC1\n"
+                   f"Article\t2020\t10.1000/b\tWOS:123\t2\t{abstract}\tUniversity of Oxford, UK\n"),
+        ])
+        next(c for c in app.checkbox if c.label.startswith("I confirm")).check().run()
+        return app
+
+    def test_guided_pair_must_be_reviewed_and_can_be_reconsidered(self):
+        app = self._duplicate_uploads("Data ingestion")
+        button(app, "Harmonize and deduplicate").click().run()
+        self.assertFalse(app.exception)
+        apply = "Apply decisions and finish ingestion"
+        self.assertTrue(button(app, apply).disabled)
+        self.assertNotIn("ingestion_results", app.session_state)
+        button(app, "Merge records").click().run()
+        button(app, apply).click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error, [e.value for e in app.error])
+        first = app.session_state["ingestion_results"]
+        self.assertEqual(len(first["processed_data"]), 1)
+        self.assertEqual(first["prisma"]["removed_by_review"], 1)
+        self.assertTrue(button(app, apply).disabled)
+        button(app, "Keep separate").click().run()
+        self.assertFalse(button(app, apply).disabled)
+        self.assertEqual(len(app.session_state["ingestion_results"]["processed_data"]), 1)
+        button(app, apply).click().run()
+        self.assertEqual(len(app.session_state["ingestion_results"]["processed_data"]), 2)
+        self.assertEqual(app.session_state["ingestion_results"]["prisma"]["kept_separate"], 1)
+        self.assertFalse(app.exception)
+
+    def test_full_workflow_waits_for_and_exports_duplicate_decisions(self):
+        app = self._duplicate_uploads("Full workflow")
+        app.button(key="full-clear-outputs").click().run()
+        self.assertTrue(app.button(key="run-all-workflow").disabled)
+        button(app, "Merge records").click().run()
+        self.assertFalse(app.button(key="run-all-workflow").disabled)
+        app.button(key="run-all-workflow").click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error, [e.value for e in app.error])
+        result = app.session_state["full_workflow_results"]
+        self.assertEqual(result["metadata"]["documents"], 1)
+        with zipfile.ZipFile(io.BytesIO(result["exports"]["chronotome_complete_background_workflow.zip"])) as archive:
+            data = pd.read_csv(archive.open("01_ingestion/potential_duplicates.csv"))
+            self.assertEqual(data["Decision"].tolist(), ["Merge records"])
+        button(app, "Keep separate").click().run()
+        self.assertTrue(any("changed" in warning.value for warning in app.warning))
+
     def test_guided_renamed_export_and_replacement_with_same_name(self):
         app = self.page("Data ingestion")
         first = upload("scopus.txt", "PT J\nTI Example\nPY 2018\nUT https://openalex.org/W123\nER\nEF\n")

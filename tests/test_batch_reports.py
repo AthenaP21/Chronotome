@@ -33,9 +33,9 @@ class BatchReportTests(unittest.TestCase):
             b'Planet orbit signals,2021,2-s2.0-126,0,10.1000/d,signals,"University of Oxford, UK"\n'
         )
         two = BytesIO(
-            b"Article Title\tPublication Year\tUT\tTimes Cited, WoS Core\tDOI\tAddresses\tWoS Categories\n"
-            b"Planet orbit transit\t2018\tWOS:110\t1\t10.1000/a\tUniversity of Cambridge, UK\tAstronomy\n"
-            b"Planet transit measurements\t2020\tWOS:111\t1\t10.1000/e\tUniversity of Lyon, France\tPhysics\n"
+            b"Article Title\tPublication Year\tUT\tTimes Cited, WoS Core\tDOI\tAddresses\tWoS Categories\tAuthors\n"
+            b"Planet orbit transit\t2018\tWOS:110\t1\t10.1000/a\tUniversity of Cambridge, UK\tAstronomy\tDoe J.\n"
+            b"Planet transit measurements\t2020\tWOS:111\t1\t10.1000/e\tUniversity of Lyon, France\tPhysics\tSmith A.\n"
         )
         one.name, two.name = "observations.csv", "survey.txt"
         cls.ingestion = run_ingestion(scopus_files=[one], wos_files=[two], include_archive=False)
@@ -77,7 +77,12 @@ class BatchReportTests(unittest.TestCase):
         ):
             result, archive = self.workflow(country_case_studies=["France", "Japan"])
         self.assertFalse(any(path.startswith("04_geographic_analysis/") for path in archive.namelist()))
-        self.assertTrue(any("France_Country_Case_Study.xlsx" in path for path in archive.namelist()))
+        folder = "04_cases/001/Results/"
+        papers = pd.read_csv(BytesIO(archive.read(folder + "France_country_publications.csv")))
+        workbook = BytesIO(archive.read(folder + "France_Country_Case_Study.xlsx"))
+        pd.testing.assert_frame_equal(papers, pd.read_excel(workbook, sheet_name="country_publications"))
+        self.assertEqual(len(papers), 3)
+        self.assertEqual(papers.set_index("Title").at["Planet transit measurements", "Authors"], "Smith A.")
         self.assertFalse(any("Japan_" in path for path in archive.namelist()))
         rows = result["manifest"].set_index("Stage")
         self.assertEqual(rows.at["Country case study: France", "Documents"], 3)

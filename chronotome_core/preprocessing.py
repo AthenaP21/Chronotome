@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 from .io import INTERNAL_SOURCE_FILE_COLUMN, normalize_doi
+from .duplicate_review import MERGE, SEPARATE, duplicate_review
 
 
 DATABASE_DISPLAY_NAMES = {
@@ -110,6 +111,10 @@ def normalize_title_key(value: object) -> str | pd.NA:
         character for character in text
         if character.isalnum() or unicodedata.category(character).startswith("M")
     )
+    # Standalone section headings recur across unrelated journals in the
+    # same year. Retain the text but never infer a shared identity from it.
+    if normalized in {"editorial", "preface", "foreword", "erratum", "corrigendum", "correction"}:
+        return pd.NA
     return normalized if normalized else pd.NA
 
 
@@ -391,7 +396,7 @@ def _normalized_year_key(value: object) -> str | pd.NA:
     if _is_missing_scalar(value):
         return pd.NA
     numeric = pd.to_numeric(pd.Series([value]), errors="coerce").iloc[0]
-    if pd.isna(numeric) or not np.isfinite(numeric) or float(numeric) != int(numeric):
+    if pd.isna(numeric) or not 1 <= numeric <= 9999 or float(numeric) != int(numeric):
         return pd.NA
     return str(int(numeric))
 
@@ -431,8 +436,83 @@ def _fuse_duplicate_group(group: pd.DataFrame, enrichment: Counter) -> pd.Series
     return primary
 
 
-def deduplicate(merged: pd.DataFrame, prisma: dict, include_audit=False, *, fallback_identity=None):
-    """Fuse exact DOI or complete title-year matches with a stable primary row."""
+def _title_year_doi_candidates(work: pd.DataFrame, title_year: pd.Series) -> pd.DataFrame:
+    """Find a unique DOI for a complete title/year supported across databases.
+
+    Compare whole title/year groups so a missing-DOI group is never split.
+    Count distinct DOIs before considering sources: two identifiers for one
+    title/year must never be connected through a record without an identifier.
+    """
+    missing = work["DOI_norm"].isna() & title_year.notna()
+    empty = pd.DataFrame(columns=["Matched DOI", "Distinct DOIs"])
+    if not missing.any() or work["Primary Database"].nunique() < 2:
+        return empty
+    relevant = title_year.isin(title_year[missing].unique())
+    stats = work.loc[relevant, ["DOI_norm", "Primary Database"]].groupby(
+        title_year[relevant], sort=False,
+    ).agg(
+        doi=("DOI_norm", "first"),
+        identifiers=("DOI_norm", "nunique"),
+        sources=("Primary Database", "nunique"),
+    )
+    stats = stats.loc[stats["sources"].gt(1) & stats["identifiers"].gt(0)]
+    keys = title_year[missing & title_year.isin(stats.index)]
+    return pd.DataFrame({
+        "Matched DOI": keys.map(stats["doi"].where(stats["identifiers"].eq(1))),
+        "Distinct DOIs": keys.map(stats["identifiers"]),
+    })
+
+
+def _paper_id(key: str) -> str:
+    return "CT-" + sha256(key.encode()).hexdigest()[:32]
+
+
+def _merge_reviewed(final, work, duplicates, review, enrichment):
+    """Apply approved, disjoint pairs to the automatic rows and remap every source row."""
+    pairs = review["pairs"]
+    approved = pairs.loc[pairs["Decision"].eq(MERGE)]
+    if approved.empty:
+        return
+    positions = dict(zip(final["Chronotome_ID"], final.index))
+    remap, discard, retained = {}, [], {}
+    for left, right, primary in approved[["Left ID", "Right ID", "Primary ID"]].itertuples(index=False, name=None):
+        other = right if primary == left else left
+        group = final.loc[[positions[primary], positions[other]]].copy()
+        group["__chronotome_original_row__"] = group.index
+        fused = _fuse_duplicate_group(group, enrichment)
+        # A more-cited record may acquire its first DOI or its missing year.
+        # Keep the same identity contract as automatic matches and project reopening.
+        uid = primary
+        if pd.notna(fused["DOI"]):
+            uid = _paper_id("doi:" + fused["DOI"])
+        else:
+            title = normalize_title_key(fused["Title"])
+            year = _normalized_year_key(fused["Publication Year"])
+            if pd.notna(title) and pd.notna(year):
+                uid = _paper_id(f"title-year:{title}|{year}")
+        if uid not in (left, right) and uid in positions:
+            raise ValueError("This merge would share an identifier with a third paper. Keep this pair separate.")
+        positions.setdefault(uid, positions[primary])
+        retained[uid] = positions[primary]
+        remap[left] = remap[right] = uid
+        fused["Chronotome_ID"] = uid
+        for column in final.columns:
+            final.at[positions[primary], column] = fused[column]
+        discard.append(positions[other])
+    final.drop(index=discard, inplace=True)
+    pairs.loc[approved.index, "Merged ID"] = approved["Primary ID"].map(remap)
+    for records in (work, duplicates):
+        records["Chronotome_ID"] = records["Chronotome_ID"].map(lambda uid: remap.get(uid, uid))
+    # A reviewed paper may already combine interleaved batches. The two
+    # primary rows alone cannot tell us the order of the contributing files.
+    sources = work.loc[work["Chronotome_ID"].isin(retained), ["Chronotome_ID", "Source Files"]]
+    for uid, files in sources.sort_index().groupby("Chronotome_ID", sort=False)["Source Files"]:
+        final.at[retained[uid], "Source Files"] = aggregate_provenance(files)
+
+
+def deduplicate(merged: pd.DataFrame, prisma: dict, include_audit=False, *, fallback_identity=None,
+                review_duplicates=False, duplicate_decisions: Mapping[str, str] | None = None):
+    """Fuse automatic matches, then apply only explicitly approved review pairs."""
     work = merged.copy().reset_index(drop=True)
     work["__chronotome_original_row__"] = np.arange(len(work), dtype=np.int64)
     raw_doi = work["DOI"].copy()
@@ -441,13 +521,17 @@ def deduplicate(merged: pd.DataFrame, prisma: dict, include_audit=False, *, fall
     work["Year_norm"] = work["Publication Year"].map(_normalized_year_key).astype("string")
 
     has_doi = work["DOI_norm"].notna()
-    has_title_year = work["Title_norm"].notna() & work["Year_norm"].notna()
+    title_year = work["Title_norm"] + "|" + work["Year_norm"]
+    has_title_year = title_year.notna()
     work["Duplicate_Key"] = pd.Series(pd.NA, index=work.index, dtype="string")
     work.loc[has_doi, "Duplicate_Key"] = "doi:" + work.loc[has_doi, "DOI_norm"]
     title_year_rows = ~has_doi & has_title_year
-    work.loc[title_year_rows, "Duplicate_Key"] = (
-        "title-year:" + work.loc[title_year_rows, "Title_norm"] + "|" + work.loc[title_year_rows, "Year_norm"]
-    )
+    work.loc[title_year_rows, "Duplicate_Key"] = "title-year:" + title_year[title_year_rows]
+    candidates = _title_year_doi_candidates(work, title_year)
+    matches = candidates["Matched DOI"].dropna()
+    # Change only the grouping key. The source record did not supply a DOI.
+    if not matches.empty:
+        work.loc[matches.index, "Duplicate_Key"] = "doi:" + matches
     unmatched = ~has_doi & ~has_title_year
     work.loc[unmatched, "Duplicate_Key"] = (
         "unmatched-row:" + work.loc[unmatched, "__chronotome_original_row__"].astype(str)
@@ -462,7 +546,7 @@ def deduplicate(merged: pd.DataFrame, prisma: dict, include_audit=False, *, fall
                         repr(tuple(merged.iloc[index].drop(labels=["Source Files"], errors="ignore"))))
             occurrences[identity] += 1
             identities.at[index] = f"distinct:{identity}:{occurrences[identity]}"
-    work["Chronotome_ID"] = identities.map(lambda key: "CT-" + sha256(key.encode()).hexdigest()[:32])
+    work["Chronotome_ID"] = identities.map(_paper_id)
     del identities
     # The public DOI field is canonical for every row.  This also converts
     # recognized missing tokens (for example ``NA`` or ``none``) to pd.NA
@@ -478,9 +562,12 @@ def deduplicate(merged: pd.DataFrame, prisma: dict, include_audit=False, *, fall
 
     group_sizes = work.groupby("Duplicate_Key", sort=False, dropna=False).size()
     duplicate_keys = set(group_sizes[group_sizes > 1].index)
-    doi_duplicate_keys = {key for key in duplicate_keys if str(key).startswith("doi:")}
-    title_duplicate_keys = {key for key in duplicate_keys if str(key).startswith("title-year:")}
-    duplicates = work[work["Duplicate_Key"].isin(doi_duplicate_keys)].copy()
+    # Count equal-DOI removals first. Each remaining removal is a title/year
+    # match, including missing-DOI rows that joined an existing DOI group.
+    repeated_doi = work["DOI_norm"].notna() & work["DOI_norm"].duplicated(keep=False)
+    duplicates = work.loc[repeated_doi].copy()
+    doi_groups = duplicates["DOI_norm"].nunique()
+    removed_by_doi = len(duplicates) - doi_groups
 
     enrichment: Counter = Counter()
     # Keep singletons in the frame. Only duplicate groups need per-row enrichment.
@@ -493,6 +580,11 @@ def deduplicate(merged: pd.DataFrame, prisma: dict, include_audit=False, *, fall
             for column in FINAL_COLUMNS:
                 final.at[group.index[0], column] = fused[column]
         del repeated
+    automatic_total = len(final)
+    manual = None
+    if review_duplicates or duplicate_decisions is not None:
+        manual = duplicate_review(final, duplicate_decisions)
+        _merge_reviewed(final, work, duplicates, manual, enrichment)
     final.reset_index(drop=True, inplace=True)
     final["Cited by"] = pd.to_numeric(final["Cited by"], errors="coerce").astype("Float64")
     final["Cited Reference Count"] = _valid_reference_counts(final["Cited Reference Count"])
@@ -527,12 +619,17 @@ def deduplicate(merged: pd.DataFrame, prisma: dict, include_audit=False, *, fall
 
     prisma.update({
         "records_with_doi": int(has_doi.sum()),
-        "removed_by_doi": int(sum(group_sizes[key] - 1 for key in doi_duplicate_keys)),
+        "removed_by_doi": removed_by_doi,
         "records_for_title_check": int(no_doi.sum()),
-        "removed_by_title_year": int(sum(group_sizes[key] - 1 for key in title_duplicate_keys)),
-        "doi_based_fusion_groups": len(doi_duplicate_keys),
-        "title_year_based_fusion_groups": len(title_duplicate_keys),
-        "duplicate_groups_fused": len(duplicate_keys),
+        "removed_by_title_year": len(work) - automatic_total - removed_by_doi,
+        "potential_duplicate_pairs": len(manual["pairs"]) if manual else 0,
+        "removed_by_review": automatic_total - len(final),
+        "kept_separate": int(manual["pairs"]["Decision"].eq(SEPARATE).sum()) if manual else 0,
+        "doi_based_fusion_groups": doi_groups,
+        "title_year_based_fusion_groups": len(duplicate_keys) - doi_groups,
+        "title_year_doi_matches": len(matches),
+        "ambiguous_title_year_records": len(candidates) - len(matches),
+        "duplicate_groups_fused": int(original["Chronotome_ID"].value_counts().gt(1).sum()),
         "doi_values_changed_by_normalization": doi_changed,
         "no_doi_complete_title_year": int((original_no_doi & ~original_title_missing & ~original_year_missing).sum()),
         "retained_missing_title": int(missing_title_only.sum()),
@@ -561,14 +658,29 @@ def deduplicate(merged: pd.DataFrame, prisma: dict, include_audit=False, *, fall
         .sort_values(["Records", "Databases"], ascending=[False, True]).reset_index(drop=True)
     )
     if include_audit:
+        review = original.loc[candidates.index, [
+            "Chronotome_ID", "Title", "Publication Year", "Primary Database", "Source Files",
+        ]].rename(columns={"Primary Database": "Source database"})
+        review["Matched DOI"] = candidates["Matched DOI"]
+        review["Distinct DOIs"] = candidates["Distinct DOIs"]
+        review["Decision"] = np.where(
+            review["Matched DOI"].notna(), "Matched by title and year", "No automatic link: conflicting DOIs",
+        )
         audit = {
             "row_ids": original["Chronotome_ID"].tolist(),
+            "duplicate_review": manual,
+            "title_year_review": review.reset_index(drop=True),
             "summary": pd.DataFrame([
                 ("Records before deduplication", len(merged)),
-                ("DOI-based fusion groups", len(doi_duplicate_keys)),
+                ("DOI-based fusion groups", doi_groups),
                 ("Rows removed by DOI", prisma["removed_by_doi"]),
-                ("Title-year-based fusion groups", len(title_duplicate_keys)),
+                ("Title-year-based fusion groups", prisma["title_year_based_fusion_groups"]),
                 ("Rows removed by title/year", prisma["removed_by_title_year"]),
+                ("Potential duplicate pairs", prisma["potential_duplicate_pairs"]),
+                ("Rows removed by manual review", prisma["removed_by_review"]),
+                ("Pairs kept separate by the researcher", prisma["kept_separate"]),
+                ("No-DOI records linked to a DOI by title/year", prisma["title_year_doi_matches"]),
+                ("No-DOI records with conflicting title/year matches", prisma["ambiguous_title_year_records"]),
                 ("Cross-database duplicate groups", cross_database_groups),
                 ("DOI values changed by normalization", doi_changed),
                 ("No-DOI records with complete title-year keys", prisma["no_doi_complete_title_year"]),
@@ -584,10 +696,12 @@ def deduplicate(merged: pd.DataFrame, prisma: dict, include_audit=False, *, fall
             "provenance_combinations": combinations,
             "author_name_sources": pd.DataFrame([author_source_counts(final)]),
             "rules": pd.DataFrame([
-                ("DOI", "Unicode/case/prefix/whitespace/trailing-punctuation normalization", "Only equal usable DOI values are fused"),
+                ("DOI", "Unicode/case/prefix/whitespace/trailing-punctuation normalization", "Different DOIs never merge automatically"),
                 ("Title-year", "normalized non-empty title plus valid integer year", "Used only when DOI is missing and both fields are usable"),
-                ("Unmatchable", "stable original row identifier", "Incomplete no-DOI records remain separate"),
+                ("One-sided DOI", "Exact title/year across databases", "Link records without a DOI only if the group has one distinct DOI"),
+                ("Unmatchable", "stable original row identifier", "No automatic merge for incomplete records without a DOI"),
                 ("Priority", "Cited by descending; original row order tie-break", "Most-cited record remains the primary; missing metadata is filled"),
+                ("Potential duplicates", "Different single sources, at least 20 distinct abstract words each, Jaccard ≥ 0.80", "Only explicit merge decisions combine papers"),
             ], columns=["Stage", "Normalization", "Rule"]),
         }
         return final, duplicates, audit

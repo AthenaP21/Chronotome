@@ -15,7 +15,7 @@ from scipy.stats import kendalltau, spearmanr
 from .cleaning_review import _key as _entry_key
 from .entity_resolution import (
     ResolutionStats, clean_affiliations, extract_country, extract_institution_custom,
-    standardize_institution_name, unify_country_alias, validate_institution_alias_json,
+    _standardize_in_affiliation, unify_country_alias, validate_institution_alias_json,
 )
 from .export import dataframe_csv, figure_pdf, figure_png, figure_svg, release_figures
 from .linked_tables import _KEYS, _SOURCE_FIELDS
@@ -182,7 +182,7 @@ def _resolvers(resolution):
     @lru_cache(maxsize=8192)
     def address(text):
         raw = extract_institution_custom(text, lookup)
-        name = standardize_institution_name(raw, lookup, ResolutionStats())
+        name = _standardize_in_affiliation(raw, text, lookup, ResolutionStats())
         country = unify_country_alias(extract_country(text), None)
         credited = [names.get(_entry_key(n), n) for n in credits.get(text, ())]
         return names.get(_entry_key(name), name), country, credited

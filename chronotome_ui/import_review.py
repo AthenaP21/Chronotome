@@ -10,6 +10,7 @@ import pandas as pd
 import streamlit as st
 
 from chronotome_core.dimensions import has_dimensions_pair, validate_dimensions_pair
+from chronotome_core.runner import inspect_duplicates
 from chronotome_core.import_review import (
     DATABASES, MAPPING_FIELDS, inspect_imports, mapping_template,
     read_mapping_template, review_imports, suggest_mapping,
@@ -37,6 +38,21 @@ class ReviewedImport:
         """Read full records only on submission. Never ingest the preview sample."""
         return review_imports(inspect_imports(self.uploads), self.decisions, self.collection,
                               combine_dimensions=self.combine_dimensions)
+
+    def duplicate_preview(self, prefix, plan=None):
+        """Cache only candidate papers, never the full uploads or the complete corpus."""
+        cache = f"_{prefix}_duplicate_preview"
+        identity = f"{prefix}-duplicates-{_digest(self.signature)}"
+        previous, review = st.session_state.get(cache, (None, None))
+        if previous != identity:
+            if previous:
+                st.session_state.pop(f"{previous}-decisions", None)
+            st.session_state.pop(cache, None)
+            review = None
+            if plan is not None and len({item["database"] for item in plan["selected"]}) > 1:
+                review = inspect_duplicates(plan)
+                st.session_state[cache] = identity, review
+        return identity, review
 
 
 def _preview(uploads):

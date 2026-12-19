@@ -16,6 +16,8 @@ class CountryNavigationTests(unittest.TestCase):
         app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=15)
         papers = pd.DataFrame({
             "Title": ["Paper A", "Paper B", "Paper C"],
+            "Authors": ["Dupont J.", "Garcia P.", "Lopez L."],
+            "Author Full Names": ["Dupont, Jean", " ", None],
             "Publication Year": [2020, 2021, 2022],
             "Cited by": [3, 0, 2],
             "MNCS": [1., None, 1.],
@@ -53,6 +55,9 @@ class CountryNavigationTests(unittest.TestCase):
                 self.assertFalse(app.exception, [e.value for e in app.exception])
                 self.assertEqual(events, ["scroll", "build"])
                 self.assertEqual(app.title[0].value, "Country case study: France")
+                publications = next(grid.value for grid in app.dataframe if "Authors" in grid.value)
+                self.assertEqual(publications["Title"].tolist(), ["Paper A", "Paper B"])
+                self.assertEqual(publications["Authors"].tolist(), ["Dupont, Jean", "Garcia P."])
                 self.assertEqual(app.button(key="case-study-top-back").label,
                                  app.button(key="case-study-bottom-back").label)
                 app.run()

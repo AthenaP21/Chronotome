@@ -3,6 +3,7 @@
 import io
 import json
 import unittest
+from unittest.mock import patch
 
 import pandas as pd
 
@@ -31,6 +32,64 @@ def identifiers(tables):
 
 
 class LinkedTablesTests(unittest.TestCase):
+    def test_one_sided_doi_keeps_reference_and_citation_sources(self):
+        scopus = ("Title,Year,DOI,References,Cited by,EID\n"
+                  "Stellar winds,2020,https://doi.org/10.1000/A,Smith 10.1000/ref;Rao,4,2-s2.0-123\n")
+        wos = "PT J\nTI STELLAR WINDS.\nPY 2020\nTC 10\nUT WOS:ABC\nER\n"
+        result = ingest(file("first.csv", scopus), file("second.txt", wos))
+        reverse = ingest(file("second.txt", wos), file("first.csv", scopus))
+        self.assertEqual(len(result["processed_data"]), 1)
+        paper = result["processed_data"].iloc[0]
+        self.assertEqual(paper["Chronotome_ID"], reverse["processed_data"].at[0, "Chronotome_ID"])
+        self.assertEqual(paper["Primary Database"], "Web of Science")
+        self.assertEqual(paper["Source Files"], ["first.csv", "second.txt"])
+        self.assertEqual(paper["DOI"], "10.1000/a")
+        self.assertEqual(paper["Cited by"], 10)
+        self.assertEqual(paper["Cited References Raw"], "Smith 10.1000/ref;Rao")
+        self.assertEqual(paper["Cited Reference Count"], 2)
+        self.assertEqual(result["prisma"]["removed_by_doi"], 0)
+        self.assertEqual(result["prisma"]["removed_by_title_year"], 1)
+        self.assertEqual(result["metadata"]["title_year_doi_matches"], 1)
+        self.assertTrue(result["duplicate_doi_records"].empty)
+        self.assertNotIn("duplicate_doi_records_review.csv", result["exports"])
+        review = pd.read_csv(io.BytesIO(result["exports"]["title_year_review.csv"]))
+        self.assertEqual(review["Matched DOI"].tolist(), ["10.1000/a"])
+        self.assertEqual(review["Source database"].tolist(), ["Web of Science"])
+        self.assertTrue(pd.isna(result["metadata_coverage"].at["DOI", "Web of Science"]))
+        restored = open_project(result["exports"]["chronotome_ingestion_outputs.zip"])
+        from chronotome_ui.ingestion import _linked_tables
+        with patch("chronotome_ui.ingestion.st") as ui:
+            ui.selectbox.return_value = "references"
+            _linked_tables(restored)
+            ui.caption.assert_any_call(
+                "Reference lists supplied by: Scopus. A reference count alone does not provide a list."
+            )
+        for tables in (result["linked_tables"], restored["linked_tables"]):
+            self.assertEqual(identifiers(tables), {
+                "DOI": "10.1000/a", "Scopus EID": "2-s2.0-123", "WoS UID": "WOS:ABC",
+            })
+            self.assertEqual(tables["citation_observations"].set_index("Database")["Cited by"].to_dict(),
+                             {"Scopus": 4, "Web of Science": 10})
+            references = tables["references"].merge(tables["provenance"],
+                                                    on=["Chronotome_ID", "File ID", "Source row"])
+            self.assertEqual(references["Database"].tolist(), ["Scopus", "Scopus"])
+            self.assertEqual(set(references["Chronotome_ID"]), {paper["Chronotome_ID"]})
+
+    def test_conflicting_dois_are_not_joined_through_an_unidentified_record(self):
+        scopus = ("Title,Year,DOI,Cited by,EID\n"
+                  "Stars,2020,10.1000/a,4,2-s2.0-123\nStars,2020,10.1000/b,5,2-s2.0-124\n")
+        wos = "TI\tPY\tTC\tUT\nStars\t2020\t6\tWOS:123\nStars\t2020\t7\tWOS:124\n"
+        result = ingest(file("a", scopus), file("b", wos))
+        self.assertEqual(len(result["processed_data"]), 3)
+        self.assertEqual(set(result["processed_data"]["DOI"].dropna()), {"10.1000/a", "10.1000/b"})
+        self.assertEqual(result["prisma"]["removed_by_title_year"], 1)
+        self.assertEqual(result["metadata"]["ambiguous_title_year_records"], 2)
+        self.assertEqual(result["metadata"]["title_year_doi_matches"], 0)
+        self.assertTrue(any("more than one DOI" in w for w in result["warnings"]))
+        review = result["deduplication_audit"]["title_year_review"]
+        self.assertEqual(review["Distinct DOIs"].tolist(), [2, 2])
+        self.assertTrue(review["Matched DOI"].isna().all())
+
     def test_multiple_databases_single_identity_independent_scores_and_terms(self):
         scopus = ("Title,Year,DOI,Author Keywords,Index Keywords,Cited by,EID\n"
                   "Stars,2020,10.1000/a,stellar,Scopus term,4,2-s2.0-123\n")

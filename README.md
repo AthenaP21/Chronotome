@@ -144,6 +144,8 @@ Lists the PyPI installation, update, launch, and removal commands for macOS, Lin
 
 Upload your exports together and select **Inspect uploaded files**. Review the [detected sources, field mappings and collections](#input-files), then select **Harmonize and deduplicate**. Check metadata coverage and PRISMA-style counts before continuing to Entity resolution.
 
+**Potential duplicate review** appears if automatic matching leaves similar papers from different databases. Compare the records side by side, expand **Compare abstracts** and check which year and DOI a merge would retain. Choose **Merge records** or **Keep separate** for each pair. Use **Compare a pair** to revisit a choice, then select **Apply decisions and finish ingestion**. Full workflow shows the same review for new uploads and reuses the decisions in a completed ingestion.
+
 **Dataset readiness** counts usable papers for each analysis. Partial coverage leaves a report available; an absent input disables the affected choices. Funding and bibliographic coupling rows describe available evidence, not network results. A reference count alone does not identify any shared references. Geographic and institutional inputs are checked again after entity resolution. Full workflow checks all reviewed rows before fusion, not only the sample displayed in the editor.
 
 **Metadata coverage by database** reports the percentage of usable values by field. Source columns use the input records contributing to retained publications, including multiple records for one paper. **After fusion** counts each retained publication once. A dash means the field was not supplied; 0% means it was supplied but empty. The heatmap (PNG, PDF and SVG) and numeric tables (Excel and CSV) are included in the ingestion ZIP. Different source populations and duplicate rates affect this comparison.
@@ -151,6 +153,10 @@ Upload your exports together and select **Inspect uploaded files**. Review the [
 ### Entity resolution
 
 Resolves affiliation strings into institution and country fields. It uses the bundled institution alias file or a user-supplied `institutions.json`, reports alias conflicts and unresolved values, and exports affiliation-level and article-level tables.
+
+Some institutions share the same abbreviated name. For example, `Univ Engn & Technol` can refer to universities in Lahore, Taxila, Peshawar or Hanoi. Chronotome checks the city and country together, using postal, campus, parent or department details where needed. When the evidence is insufficient, it keeps the reported country and lists unresolved addresses in `unresolved_institutions.csv`.
+
+In **Cleaning report → Combined addresses to verify**, check the paper title, authors, DOI and original affiliation text against the selected institution. The same evidence appears in `combined_affiliation_review.csv`. A missing separator or several names in one address can indicate a joint laboratory, a parent institution or a formatting error. A flag alone does not award credit or create a network link.
 
 Review exact author, institution, and keyword mappings against the resolved articles before applying them. The preview shows affected records, so you can check the scope of a change first. You can undo the most recent decision and download the decisions used for the current dataset. Applying or undoing a decision invalidates dependent results. Regenerate those analyses to use the revised dataset.
 
@@ -171,6 +177,8 @@ Under **Source productivity and citation impact**, choose **Customize title and 
 ### Countries & collaboration
 
 Uses the current corpus dataset. Configure the country settings and select **Generate geographic analysis** to calculate country output, SCP/MCP collaboration, country impact, citation distributions, the performance matrix, and the international collaboration network. Open **Country case study** to examine one country. The Back buttons above and below the profile return to the same country settings and results.
+
+**Publications and authors** lists each paper with an affiliation in the selected country once, in corpus order. The list includes the title, the full byline (abbreviated names when full names are unavailable), year and available identifiers. It includes coauthors from every country on the paper. Download the CSV directly or find the list in the CSV, Excel and text reports in each country ZIP and Full Workflow.
 
 ### Citation & source analyses
 
@@ -361,7 +369,7 @@ Chronotome combines file inspection and collection review with the preparation a
 5. Cited-reference preservation and reference counting.
 6. DOI normalization.
 7. Citation-prioritized duplicate fusion.
-8. Title-year matching for no-DOI records with complete matching fields.
+8. Exact title-year matching for records missing a DOI, including matches to a unique DOI across databases.
 9. Collection-year filtering for indexing lag.
 10. PRISMA-style record accounting.
 11. Institution and country resolution.
@@ -425,13 +433,25 @@ For example, one paper indexed by two databases can have two rows in `citation_o
 
 ### Duplicate fusion
 
-DOI values are normalized for resolver prefixes, labels, case, whitespace, and trailing citation punctuation. Records sharing a normalized DOI can be fused. Records without a DOI are matched only when both normalized title and publication year are available.
+Chronotome normalizes DOI resolver prefixes, labels, case, whitespace and trailing citation punctuation. Records with the same normalized DOI are grouped together. Records without a DOI can match each other only when the normalized title and publication year are both present and agree.
+
+If a title and year occur across databases and identify exactly one distinct DOI, records missing that DOI join the same paper. For example, a Web of Science record without a DOI can match a Scopus record with one, or vice versa. A match confined to one database cannot supply a missing DOI. When multiple DOIs share a title and year, Chronotome does not automatically merge those DOIs or assign any of them to records without a DOI.
+
+Standalone headings such as *Editorial*, *Foreword*, *Preface*, *Correction*, *Corrigendum* or *Erratum* are too general to identify a paper by year. The title is retained, but automatic matching for these records requires a shared DOI.
+
+Review cross-database matches and conflicts in **Data ingestion → Duplicates** or in `title_year_review.csv` in the ingestion ZIP. The PRISMA report counts each record linked this way as a title/year removal, not a second DOI removal.
 
 Within a duplicate group, the record with the highest citation count is selected first. Original row order resolves citation ties. Missing fields in that record may be filled from other records in the same group.
+
+After automatic matching and before year exclusions, Chronotome compares papers that each come from a single, different database. Both abstracts must contain at least 20 distinct words. A pair goes to review when at least 80% of the distinct words across the two abstracts occur in both (case-insensitive Jaccard similarity). This measures vocabulary overlap, not the probability of a match. If there are more than 10,000 candidates, Chronotome warns you and skips manual matching.
+
+Only an explicit **Merge records** combines a candidate pair. A paper can take part in one approved merge. The same primary-record rule applies, and the year filter uses the resulting year. The linked tables preserve both sources, their identifiers and their citation observations for retained papers. Download the pair evidence and choices from **Duplicates** or see `potential_duplicates.csv` in the ingestion ZIP. The PRISMA report counts manual merges separately.
 
 ### Cited references
 
 `Cited References Raw` retains the exported reference text. `Cited Reference Count` retains a valid database count or derives the number of non-empty semicolon-delimited references when a count is unavailable.
+
+A count alone does not supply a reference list. To identify which database supplied each reference, join `linked_tables/references.csv` to `linked_tables/provenance.csv` on `Chronotome_ID`, `File ID` and `Source row`. A paper's primary database can differ from the source of its references.
 
 ### MNCS
 
@@ -467,6 +487,7 @@ def run_chronotome(
     ingestion_result=None,
     files=None,
     import_plan=None,
+    duplicate_decisions=None,
     progress_callback=None,
 ) -> dict:
     ...
@@ -492,7 +513,7 @@ For multiple exports or a source requiring confirmation, inspect the files first
 
 ```python
 from pathlib import Path
-from chronotome import inspect_imports, review_imports, run_ingestion, run_chronotome
+from chronotome import inspect_imports, review_imports, inspect_duplicates, run_ingestion, run_chronotome
 
 with Path("batch.csv").open("rb") as a, Path("citations.ris").open("rb") as b:
     inspection = inspect_imports([a, b])
@@ -505,9 +526,19 @@ decisions = {
     "FILE_0002": {"collection": "Study A", "order": 2, "database": "WoS"},
 }
 plan = review_imports(inspection, decisions, collection="Study A")
-ingestion = run_ingestion(import_plan=plan)
+review = inspect_duplicates(plan)
+choices = {}
+for pair in review["pairs"].to_dict("records"):
+    papers = review["papers"].loc[[pair["Left ID"], pair["Right ID"]]]
+    print(papers[["Primary Database", "Title", "Authors", "Author Full Names",
+                  "Publication Year", "DOI", "Cited by", "Abstract"]].T.to_string())
+    print(pair["Reason"], f"{pair['Abstract overlap']:.1%} abstract overlap")
+    choices[pair["Pair ID"]] = input("Merge records or Keep separate: ").strip()
+ingestion = run_ingestion(import_plan=plan, duplicate_decisions=choices)
 result = run_chronotome(ingestion_result=ingestion)
 ```
+
+In Python, omitting `duplicate_decisions` leaves potential duplicates separate and unreviewed. To apply choices, pass a complete mapping of pair IDs to `"Merge records"` or `"Keep separate"` to `run_ingestion` or directly to `run_chronotome` with the original inputs. Inspect again if the records change. A completed `ingestion_result` already includes the effect of the decisions.
 
 Use `"database": "Custom"` for an unknown source, `"mapping": {"paper_name": "Title", "year": "Publication Year"}` to supply a field map, or `"include": False` to skip a file. The `chronotome` package provides `mapping_template(mapping)` and `read_mapping_template(json_bytes, columns)` to save and load the same JSON templates used by the app.
 

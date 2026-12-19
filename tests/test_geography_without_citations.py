@@ -7,7 +7,7 @@ from unittest.mock import patch
 import matplotlib.pyplot as plt
 import pandas as pd
 
-from chronotome_core import run_geographic_bibliometrics, run_ingestion
+from chronotome_core import run_country_case_study, run_geographic_bibliometrics, run_ingestion
 from chronotome_core.entity_resolution import resolve_entities
 from chronotome_core.geographic_bibliometrics import (
     advanced_country_analysis, country_case_study_analysis, geographic_distribution_analysis,
@@ -57,6 +57,40 @@ class GeographyCitationCoverageTests(unittest.TestCase):
         self.assertEqual(yearly["Papers"].sum(), 2)
         self.assertTrue(yearly[["Citations_Sum", "Avg Cites per Paper"]].isna().all().all())
 
+    def test_country_publications_use_corpus_rows_and_complete_bylines(self):
+        frame = pd.DataFrame({
+            "Title": ["=A", "Other country", "=A", None],
+            "OriginalTitle": ["Journal"] * 4,
+            "Author Full Names": ["André, Alice; Doe, Jane", None, "N/A", None],
+            "Authors": ["André A.; Doe J.", "Doe J.", "Smith B.", None],
+            "Publication Year": [2022, 2021, 2020, None],
+            "Chronotome_ID": ["a", "b", "c", "d"],
+            "DOI": ["10.1000/a", None, "10.1000/c", None],
+            "Countries_Extracted": [["France", "France", "Spain"], ["Spain"], ["France"], ["France"]],
+        }, index=[9, 2, 9, 3])
+        geo = geographic_distribution_analysis(frame, include_outputs=False)
+        with (
+            patch("chronotome_core.runner.figure_png", return_value=b"PNG"),
+            patch("chronotome_core.runner.figure_pdf", return_value=b"PDF"),
+            patch("chronotome_core.runner.figure_svg", return_value=b"SVG"),
+        ):
+            case = run_country_case_study(
+                geo["data"], geo["exploded_countries"], geo["tables"]["country_master_stats"], "France",
+            )
+        publications = case["tables"]["country_publications"]
+        self.assertEqual(len(publications), case["metadata"]["unique_papers"])
+        self.assertEqual(publications["Paper"].tolist(), [1, 3, 4])
+        self.assertEqual(publications["Chronotome_ID"].tolist(), ["a", "c", "d"])
+        self.assertEqual(publications["Title"].dropna().tolist(), ["=A", "=A"])
+        self.assertEqual(publications["Authors"].dropna().tolist(), ["André, Alice; Doe, Jane", "Smith B."])
+        self.assertEqual(publications["Publication Year"].dropna().tolist(), [2022, 2020])
+        self.assertEqual(publications["DOI"].dropna().tolist(), ["10.1000/a", "10.1000/c"])
+        self.assertIn("André, Alice; Doe, Jane", case["report_text"])
+        self.assertNotIn("Other country", case["report_text"])
+        workbook = io.BytesIO(case["exports"]["Results/France_Country_Case_Study.xlsx"])
+        exported = pd.read_excel(workbook, sheet_name="country_publications")
+        pd.testing.assert_frame_equal(exported.convert_dtypes(), publications.convert_dtypes())
+
     def test_missing_column_zero_and_partial_data(self):
         frame = pd.DataFrame({
             "Publication Year": [2020, 2020], "Countries_Extracted": [["Germany"], ["France"]],
@@ -102,6 +136,9 @@ class GeographyCitationCoverageTests(unittest.TestCase):
         self.assertEqual(advanced["network"]["Germany"]["France"]["weight"], 2)
         case = country_case_study_analysis(geo["data"], geo["exploded_countries"],
                                            advanced["tables"]["country_master_stats"], "Germany")
+        publications = case["tables"]["country_publications"]
+        self.assertEqual(len(publications), 4)
+        self.assertTrue(publications[["Title", "Authors"]].isna().all().all())
         yearly = case["tables"]["yearly_statistical_summary"].set_index("Publication Year")
         self.assertEqual(yearly.loc[2020, "Papers"], 3)
         self.assertEqual(yearly.loc[2020, "Papers with citation data"], 2)

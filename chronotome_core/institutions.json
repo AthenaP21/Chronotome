@@ -417,7 +417,9 @@
    "Charles University": [
       "charles university",
       "charles university prague",
-      "Charles Univ Prague"
+      "Charles Univ Prague",
+      "Univ Karlova",
+      "Charles University in Prague"
    ],
    "Cheikh Anta Diop University": [
       "University Cheikh ANTA DIOP Dakar"
@@ -585,7 +587,8 @@
       "CNR Inst Atmospher Pollut Res CNR IIA",
       "CNR",
       "ISAC CNR",
-      "Istituto Fisica Applicata Nello Carrara IFAC CNR"
+      "Istituto Fisica Applicata Nello Carrara IFAC CNR",
+      "Natl Res Council Italy CNR"
    ],
    "French National Centre for Scientific Research (CNRS)": [
       "CNRS Centre National de la Recherche Scientifique",
@@ -631,7 +634,8 @@
       "Columbia University",
       "Columbia Univ",
       "Columbia Univ Dept Astron",
-      "Lamont-Doherty Earth Observatory Of Columbia University"
+      "Lamont-Doherty Earth Observatory Of Columbia University",
+      "Columbia Univerisity"
    ],
    "Comenius University in Bratislava": [
       "Comenius University In Bratislava",
@@ -2139,7 +2143,13 @@
       "National Institute Science Education & Research Niser"
    ],
    "National Institute of Technology Karnataka": [
-      "National Institute Technology Karnataka"
+      "National Institute Technology Karnataka",
+      "Natl Inst Technol Karnataka NITK Surathkal",
+      "Natl Inst Technol Surathkal",
+      "Natl Inst Technol Karnataka Surathkal",
+      "Nit Karnataka",
+      "Natl Inst Technol Karnarataka",
+      "NITK Surathkal"
    ],
    "National Institutes of Natural Sciences (NINS)": [
       "National Institute Natural Science",
@@ -2208,7 +2218,8 @@
       "Universidad Nacional De Cordoba"
    ],
    "National University of Defense Technology": [
-      "National University Defense Technology"
+      "National University Defense Technology",
+      "National University of Denfense Technology"
    ],
    "National University of Ireland": [
       "National University Of Ireland"
@@ -2452,7 +2463,9 @@
    "Parthenope University of Naples": [
       "Parthenope University Naples",
       "Universita Parthenope",
-      "University Parthenope Naples"
+      "University Parthenope Naples",
+      "Univ Naples Parthenope",
+      "Univ Napoli Parthenope"
    ],
    "Paul Sabatier University (Toulouse III)": [
       "Universite Toulouse III -PAUL Sabatier",
@@ -2542,7 +2555,8 @@
       "Pontificia University Catolica Chile"
    ],
    "Pontificia Universidad Católica de Valparaíso": [
-      "Pontificia Universidad De Catolica De Valparaiso"
+      "Pontificia Universidad De Catolica De Valparaiso",
+      "Pontificia Univ Catolica Valparaiso"
    ],
    "Potsdam Institute for Climate Impact Research (PIK)": [
       "Potsdam Institute Climate Impact Research"
@@ -2731,7 +2745,8 @@
       "Sauce Observatory Obstech"
    ],
    "Savoie Mont Blanc University": [
-      "University Savoie Mt Blanc"
+      "University Savoie Mt Blanc",
+      "Universite de Savoir Mont Blanc"
    ],
    "Schmidt Sciences": [
       "Schmidt Science"
@@ -2783,7 +2798,8 @@
       "Shandong University SDU"
    ],
    "Shandong University of Science and Technology": [
-      "Shandong University Of Science And Technology"
+      "Shandong University Of Science And Technology",
+      "Shandong Univ Sci & Technol"
    ],
    "Shandong University of Technology": [
       "Shandong University Technology"
@@ -2857,7 +2873,8 @@
    ],
    "Sofia University": [
       "Sofia University 'Stkliment Ohridski'",
-      "Sofia University St Kliment Ohridski"
+      "Sofia University St Kliment Ohridski",
+      "Sofia University “St Kliment Ohridski”"
    ],
    "Solar Foods": [
       "Solar Foods OYJ"
@@ -3048,7 +3065,9 @@
       "Universitat Braunschweig"
    ],
    "Technische Universität Darmstadt": [
-      "Technology University Darmstadt"
+      "Technology University Darmstadt",
+      "TU Darmstadt",
+      "Technical University of Darmstadt"
    ],
    "Tel Aviv University": [
       "TEL AVIV University"
@@ -3144,7 +3163,8 @@
       "Truweather Solut INC"
    ],
    "Tsinghua University": [
-      "Tsinghua University"
+      "Tsinghua University",
+      "Tsinghua Univeristy"
    ],
    "Graz University of Technology (TU Graz)": [
       "Graz University of Technology",
@@ -3167,7 +3187,10 @@
    ],
    "Federal University of Pernambuco (UFPE)": [
       "Federal University Of Pernambuco",
-      "ufpe"
+      "ufpe",
+      "Univ Fed Pernambuco",
+      "Univ Fed Pernambuco UFPE",
+      "Fed Univ Pernambuco UFPE"
    ],
    "UK Astronomy Technology Centre (UK ATC)": [
       "Uk Astron Technology Center"
@@ -3238,7 +3261,8 @@
       "Universite Joseph Fourier",
       "University Grenoble Alpes",
       "Univgrenoble Alpes",
-      "Univgrenoble Alpes Inria"
+      "Univgrenoble Alpes Inria",
+      "Univ Grenoble-Alpes"
    ],
    "Université Libre de Bruxelles (ULB)": [
       "University Libre"
@@ -3287,7 +3311,8 @@
       "University Of Alabama"
    ],
    "University of Alabama in Huntsville (UAH)": [
-      "University Of Alabama In Huntsville"
+      "University Of Alabama In Huntsville",
+      "Univ Alabama Huntsville"
    ],
    "University of Alaska": [
       "University Alaska"
@@ -3505,7 +3530,9 @@
       "University Duisburg Essen"
    ],
    "University of East Anglia (UEA)": [
-      "University Of East Anglia Norwich"
+      "University Of East Anglia Norwich",
+      "Univ East Anglia",
+      "University of East Anglia"
    ],
    "University of Edinburgh": [
       "University Edinburgh",
@@ -3813,7 +3840,8 @@
       "University Of Notre DAME"
    ],
    "University of Nottingham": [
-      "The University Of Nottingham"
+      "The University Of Nottingham",
+      "University of Nottinghams"
    ],
    "University of Oklahoma": [
       "University Of Oklahoma",
@@ -3947,7 +3975,8 @@
       "University Southampton"
    ],
    "University of Southern California (USC)": [
-      "University Southern Calif"
+      "University Southern Calif",
+      "University of Southern California"
    ],
    "University of Southern Denmark (SDU)": [
       "University Of Southern Denmark",
@@ -4024,7 +4053,9 @@
       "Univ Illes Balears"
    ],
    "University of the Basque Country (UPV/EHU)": [
-      "University PAIS Vasco UPV EHU"
+      "University PAIS Vasco UPV EHU",
+      "Univ Basque Country UPV EHU",
+      "Univ Basque Country"
    ],
    "University of the Llanos": [
       "Universidad De Los Llanos"
@@ -4263,7 +4294,10 @@
       "Vrancea CTY Environmental Protect Agency"
    ],
    "Vrije Universiteit Brussel": [
-      "Vrije Universiteit Brussel"
+      "Vrije Universiteit Brussel",
+      "Vrije Univ Brussel",
+      "Vrije Univ Brussels",
+      "Vrije Univ Brussel VUB"
    ],
    "Vyoma": [
       "Vyoma"
@@ -4386,7 +4420,9 @@
       "Beijing University Posts & Telecommun"
    ],
    "Broad Institute": [],
-   "Budapest University of Technology and Economics": [],
+   "Budapest University of Technology and Economics": [
+      "Budapest Univ Technol & Econ"
+   ],
    "Cadi Ayyad University": [],
    "Campo Catino Astronomical Observatory": [
       "Campo Catino Astron Observatory"
@@ -4417,7 +4453,9 @@
    ],
    "École polytechnique fédérale de Lausanne (EPFL)": [
       "Ecole Polytechnique Federale de Lausanne",
-      "Ecole Polytech Fed Lausanne EPFL"
+      "Ecole Polytech Fed Lausanne EPFL",
+      "Ecole Polytech Fed Lausanne",
+      "EPFL"
    ],
    "Institute for Fundamental Physics of the Universe (IFPU)": [
       "IFPU - Institute for Fundamental Physics of the Universe",
@@ -4445,7 +4483,9 @@
    "Dartmouth College": [
       "Dartmouth Coll"
    ],
-   "Czech Technical University in Prague": [],
+   "Czech Technical University in Prague": [
+      "Czech Tech Univ"
+   ],
    "Harvey Mudd College": [
       "Harvey Mudd Coll"
    ],
@@ -4492,7 +4532,9 @@
    "Luleå University of Technology": [
       "Lulea University of Technology"
    ],
-   "Know-Center": [],
+   "Know-Center": [
+      "Know Ctr"
+   ],
    "Laboratoire d’Astrophysique de Bordeaux": [
       "Laboratoire d'Astrophysique de Bordeaux"
    ],
@@ -4519,7 +4561,9 @@
    "Observatori Astronòmic Albanyà": [
       "Observatori Astronomic Albanya"
    ],
-   "National Yunlin University of Science and Technology": [],
+   "National Yunlin University of Science and Technology": [
+      "Natl Yunlin Univ Sci & Technol"
+   ],
    "Okinawa Institute of Science and Technology Graduate University": [
       "Okinawa Inst Sci & Technol"
    ],
@@ -4531,9 +4575,12 @@
       "Mayo Clin"
    ],
    "Medical University of Vienna": [
-      "Medizinische Universitat Wien"
+      "Medizinische Universitat Wien",
+      "Med Univ Vienna"
    ],
-   "Mohammed V University in Rabat": [],
+   "Mohammed V University in Rabat": [
+      "Mohammed V Univ Rabat"
+   ],
    "Nansen Environmental and Remote Sensing Center": [],
    "ML Analytics": [
       "ML Analyt"
@@ -4667,5 +4714,369 @@
    ],
    "University of Agder": [
       "Universitetet i Agder"
+   ],
+   "Mohamed bin Zayed University of Artificial Intelligence": [
+      "MBZUAI",
+      "Mohamed Bin Zayed Univ Artificial Intelligence",
+      "Mohamed bin Zayed University of Artificial Intelligence (MBZUAI)",
+      "Mohamed Bin Zayed Univ Artificial Intelligence MBZ",
+      "Mohamed Bin Zayed Univ Artificial Intelligence MB"
+   ],
+   "King Abdulaziz University": [
+      "King Abdulaziz Univ"
+   ],
+   "King Saud University": [
+      "King Saud Univ",
+      "King Saud Univ KSU"
+   ],
+   "Prince Sattam bin Abdulaziz University": [
+      "Prince Sattam Bin Abdulaziz Univ"
+   ],
+   "Imam Abdulrahman Bin Faisal University": [
+      "Imam Abdulrahman Bin Faisal Univ",
+      "Imam Abdulrahman Bin Faisal Univ IAU",
+      "Imam Abdulrahman BinFaisal Univ",
+      "Imam Abdurrahman Bin Faisal Univ"
+   ],
+   "Deakin University": [
+      "Deakin Univ"
+   ],
+   "Qatar University": [
+      "Qatar Univ",
+      "Univ Qatar"
+   ],
+   "King Faisal University": [
+      "King Faisal Univ",
+      "King Faisal Univ KFU"
+   ],
+   "Prince Sultan University": [
+      "Prince Sultan Univ"
+   ],
+   "Kennesaw State University": [
+      "Kennesaw State Univ",
+      "Kennesaw State Univ KSU"
+   ],
+   "Sichuan University": [
+      "Sichuan Univ"
+   ],
+   "Guangzhou University": [
+      "Guangzhou Univ"
+   ],
+   "Gazi University": [
+      "Gazi Univ"
+   ],
+   "Xidian University": [
+      "Xidian Univ"
+   ],
+   "Qassim University": [
+      "Qassim Univ"
+   ],
+   "National University of Singapore": [
+      "Natl Univ Singapore",
+      "Natl Univ Singapore NUS"
+   ],
+   "Universiti Sains Malaysia (USM)": [
+      "Univ Sains Malaysia",
+      "Univ Sains Malaysia USM"
+   ],
+   "Fudan University": [
+      "Fudan Univ"
+   ],
+   "Dalian University of Technology": [
+      "Dalian Univ Technol"
+   ],
+   "Zayed University": [
+      "Zayed Univ"
+   ],
+   "National Yang Ming Chiao Tung University": [
+      "Natl Yang Ming Chiao Tung Univ"
+   ],
+   "University of Macau": [
+      "Univ Macau"
+   ],
+   "New York University Abu Dhabi": [
+      "New York Univ Abu Dhabi"
+   ],
+   "Foshan University": [
+      "Foshan Univisity"
+   ],
+   "Allen Institute for AI": [
+      "Allen Institute for Artificial Intelligence",
+      "Allen Inst Artificial Intelligence",
+      "Allen Inst AI"
+   ],
+   "Renmin University of China": [
+      "Renmin Univ China"
+   ],
+   "South China University of Technology": [
+      "South China Univ Technol"
+   ],
+   "Eindhoven University of Technology": [],
+   "Yuan Ze University": [
+      "YuanZe University"
+   ],
+   "Samsung Electronics": [
+      "Samsung Elect",
+      "Samsung Elect Co Ltd"
+   ],
+   "Ajman University": [
+      "Ajman Univ"
+   ],
+   "Guangzhou Academy of Fine Arts": [],
+   "Instituto Politécnico Nacional (IPN)": [
+      "Instituto Politecnico Nacional (IPN)",
+      "Inst Politecn Nacl",
+      "Instituto Politecnico Nacional"
+   ],
+   "IIT Institute of Design": [],
+   "Universitatea „Alexandru Ioan Cuza” din Iași": [
+      "'Alexandru Ioan Cuza' University",
+      "Alexandru Ioan Cuza University of Iași",
+      "Alexandru Ioan Cuza Univ",
+      "\"Alexandru Ioan Cuza\" University of Iasi",
+      "AI Cuza Univ IASI",
+      "A1 ICuza Univ",
+      "Universitatea Alexandru Ioan Cuza din Iași",
+      "UAIC"
+   ],
+   "Mohamed Bin Zayed University for Humanities": [
+      "Mohamed Bin Zayed Univ Humanities",
+      "Mohmed Bin Zayed University for Humanities"
+   ],
+   "University of Siena": [
+      "Univ Siena"
+   ],
+   "University of Kassel": [
+      "Univ Kassel"
+   ],
+   "Bauhaus-Universität Weimar": [
+      "Bauhaus-Universitat Weimar",
+      "Bauhaus Univ Weimar"
+   ],
+   "HSE University": [
+      "HSE Univ"
+   ],
+   "Hanoi University of Science and Technology": [
+      "Hanoi Univ Sci & Technol"
+   ],
+   "Taif University": [
+      "Taif Univ"
+   ],
+   "Florida International University": [
+      "Florida Int Univ"
+   ],
+   "Jouf University": [
+      "Jouf Univ",
+      "Al Jouf Univ"
+   ],
+   "Edinburgh Napier University": [
+      "Edinburgh Napier Univ"
+   ],
+   "Northern Border University": [
+      "Northern Border Univ"
+   ],
+   "University of Technology Sydney": [
+      "Univ Technol Sydney"
+   ],
+   "Gachon University": [
+      "Gachon Univ"
+   ],
+   "Taibah University": [
+      "Taibah Univ"
+   ],
+   "University of West Florida": [
+      "Univ West Florida"
+   ],
+   "Sejong University": [
+      "Sejong Univ"
+   ],
+   "Universiti Malaya": [
+      "Univ Malaya",
+      "University of Malaya"
+   ],
+   "King Fahd University of Petroleum and Minerals": [
+      "King Fahd Univ Petr & Minerals",
+      "King Fahd University of Petroleum & Minerals"
+   ],
+   "University of Sharjah": [
+      "Univ Sharjah"
+   ],
+   "National Taiwan University of Science and Technology": [
+      "Natl Taiwan Univ Sci & Technol"
+   ],
+   "Norwegian University of Science and Technology": [
+      "Norwegian Univ Sci & Technol"
+   ],
+   "Tennessee Technological University": [
+      "Tennessee Technol Univ"
+   ],
+   "Charles Sturt University": [
+      "Charles Sturt Univ"
+   ],
+   "Majmaah University": [
+      "Majmaah Univ"
+   ],
+   "Soongsil University": [
+      "Soongsil Univ"
+   ],
+   "Old Dominion University": [
+      "Old Dominion Univ"
+   ],
+   "University of Jordan": [
+      "Univ Jordan"
+   ],
+   "Jordan University of Science and Technology": [
+      "Jordan Univ Sci & Technol"
+   ],
+   "University of Cagliari": [
+      "Univ Cagliari"
+   ],
+   "Florida Atlantic University": [
+      "Florida Atlantic Univ"
+   ],
+   "Princess Sumaya University for Technology": [
+      "Princess Sumaya Univ Technol"
+   ],
+   "La Trobe University": [
+      "La Trobe Univ"
+   ],
+   "University of Texas at Dallas": [
+      "Univ Texas Dallas"
+   ],
+   "RMIT University": [
+      "RMIT Univ"
+   ],
+   "Tianjin University": [
+      "Tianjin Univ"
+   ],
+   "Tallinn University of Technology": [
+      "Tallinn Univ Technol",
+      "TalTech"
+   ],
+   "Sandia National Laboratories": [
+      "Sandia Natl Labs"
+   ],
+   "Queensland University of Technology": [
+      "Queensland Univ Technol"
+   ],
+   "National University of Computer and Emerging Sciences": [
+      "Natl Univ Comp & Emerging Sci"
+   ],
+   "Nanjing University of Science and Technology": [
+      "Nanjing Univ Sci & Technol"
+   ],
+   "University of Bisha": [
+      "Univ Bisha"
+   ],
+   "University of Guelph": [
+      "Univ Guelph"
+   ],
+   "Dublin City University": [
+      "Dublin City Univ"
+   ],
+   "Kempelen Institute of Intelligent Technologies": [
+      "Kempelen Inst Intelligent Technol"
+   ],
+   "Bina Nusantara University": [
+      "Bina Nusantara Univ",
+      "Binus University"
+   ],
+   "Southern University of Science and Technology": [
+      "Southern Univ Sci & Technol"
+   ],
+   "Toloka AI": [],
+   "Darmstadt University of Applied Sciences": [
+      "Hochschule Darmstadt"
+   ],
+   "National University of Science and Technology POLITEHNICA Bucharest": [
+      "Natl Univ Sci & Technol Politehn Bucharest",
+      "Natl Univ Sci & Technol Polithen Bucharest"
+   ],
+   "University of Engineering and Technology Taxila": [
+      "Univ Engn & Technol Taxila"
+   ],
+   "University of Engineering and Technology Peshawar": [
+      "Univ Engn & Technol Peshawar"
+   ],
+   "National Institute of Technology Kurukshetra": [
+      "Natl Inst Technol Kurukshetra",
+      "NIT Kurukshetra"
+   ],
+   "National Institute of Technology Patna": [
+      "Natl Inst Technol Patna",
+      "NIT Patna"
+   ],
+   "National Institute of Technology Hamirpur": [
+      "Natl Inst Technol Hamirpur",
+      "NIT Hamirpur"
+   ],
+   "National Institute of Technology Warangal": [
+      "Natl Inst Technol Warangal"
+   ],
+   "National Institute of Technology Jamshedpur": [
+      "Natl Inst Technol Jamshedpur"
+   ],
+   "National Institute of Technology Meghalaya": [
+      "Natl Inst Technol Meghalaya",
+      "Nit Meghalaya"
+   ],
+   "National Institute of Technology Nagaland": [
+      "Natl Inst Technol Nagaland"
+   ],
+   "National Institute of Technology Puducherry": [
+      "Natl Inst Technol Puducherry"
+   ],
+   "National Institute of Technology Sikkim": [
+      "Natl Inst Technol Sikkim"
+   ],
+   "National Institute of Technology Uttarakhand": [
+      "Natl Inst Technol Uttarakhand",
+      "NIT Uttarakhand",
+      "Natl Inst Technol Pauri Garhwal"
+   ],
+   "National Institute of Technology Arunachal Pradesh": [
+      "Natl Inst Technol Arunachal Pradesh"
+   ],
+   "National Institute of Technology Andhra Pradesh": [
+      "Natl Inst Technol Andhra Pradesh"
+   ],
+   "National Institute of Technology Agartala": [
+      "Natl Inst Technol Agartala"
+   ],
+   "University of Sfax": [
+      "Univ Sfax",
+      "Sfax Univ"
+   ],
+   "University of California Davis": [
+      "Univ Calif Davis"
+   ],
+   "University of North Texas": [
+      "Univ North Texas"
+   ],
+   "Chongqing University of Posts and Telecommunications": [
+      "Chongqing Univ Posts & Telecommun"
+   ],
+   "Delhi Technological University": [
+      "Delhi Technol Univ",
+      "Delhi Technol Univ DTU"
+   ],
+   "University of the Aegean": [
+      "Univ Aegean"
+   ],
+   "University of Greenwich": [
+      "Univ Greenwich",
+      "Univ Greenwich London"
+   ],
+   "University of Pretoria": [
+      "Univ Pretoria"
+   ],
+   "University of North Dakota": [
+      "Univ North Dakota"
+   ],
+   "Hamad Bin Khalifa University": [
+      "Hamad Bin Khalifa Univ"
+   ],
+   "Istanbul Technical University": [
+      "Istanbul Tech Univ"
    ]
 }

@@ -108,7 +108,8 @@ def render_entity_resolution():
     with st.expander("How Chronotome matches affiliations"):
         st.write(
             "Chronotome separates addresses at semicolons, expands abbreviations and checks institution "
-            "names against the alias map. It keeps campus names and uses the end of each address to "
+            "names against the alias map. For shared names, it checks the city, country and supporting "
+            "address details before assigning a campus. It uses the end of each address to "
             "identify the country. Each institution and country counts once per paper."
         )
         st.write(
@@ -146,8 +147,8 @@ def render_entity_resolution():
 
     if results is None or prior_signature is None:
         return
-    if "joint_affiliation_credits" not in results:
-        st.info("Rerun entity resolution to review joint institutions and refresh these exports.")
+    if "joint_affiliation_credits" not in results or "combined_affiliation_review" not in results["audit"]:
+        st.info("Rerun entity resolution to review joint institutions and combined addresses.")
         return
     for warning in results["warnings"]:
         st.warning(warning)
@@ -160,7 +161,15 @@ def render_entity_resolution():
             _apply_review(dataset, results, prior_signature[0], updated, credits, notice)
         except ValueError as exc:
             st.error(f"The cleaning decisions could not be applied: {exc}")
-    updated_credits = render_joint_affiliation_review(results["audit"]["multiple_named_institutions"], credits)
+    combined_review = results["audit"]["combined_affiliation_review"]
+    if not combined_review.empty:
+        st.caption(
+            "For combined addresses flagged in the Cleaning report, check which authors the original "
+            "publication links to each institution before adding publication credit."
+        )
+    updated_credits = render_joint_affiliation_review(
+        results["audit"]["multiple_named_institutions"], credits, combined_review
+    )
     if updated_credits is not None:
         try:
             _apply_review(
@@ -223,6 +232,16 @@ def render_entity_resolution():
                 "Approved credits do not add edges to the institutional network. The full table is in the ZIP."
             )
             st.dataframe(multiple.head(100), width="stretch", hide_index=True)
+        st.markdown("#### Combined addresses to verify")
+        if combined_review.empty:
+            st.caption("No combined addresses were flagged for author–affiliation review.")
+        else:
+            st.caption(
+                f"Showing up to 100 of {len(combined_review):,} flagged affiliation rows. "
+                "Check the original author–address links before approving additional publication "
+                "credit. A flag alone does not add an institution or a network link."
+            )
+            st.dataframe(combined_review.head(100), width="stretch", hide_index=True)
         st.markdown("#### Unresolved country fragments")
         if results["audit"]["unresolved_countries"].empty:
             st.success("All detected country fragments were standardized.")
@@ -251,6 +270,7 @@ def render_entity_resolution():
             ("final_article_summary_with_countries.csv", "Article-level summary (CSV)", "text/csv"),
             ("final_article_summary_with_countries.xlsx", "Article-level summary (Excel)", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
             ("multiple_named_institutions.csv", "Joint-affiliation review (CSV)", "text/csv"),
+            ("combined_affiliation_review.csv", "Combined-address author-link review (CSV)", "text/csv"),
             ("active_institutions.json", "Active institutions.json", "application/json"),
         ):
             if filename in exports:

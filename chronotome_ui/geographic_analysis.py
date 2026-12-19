@@ -155,7 +155,19 @@ def _render_country_case_study(case_result: dict):
     with st.expander("Country groups by publication count"):
         st.dataframe(tables["country_productivity_categories"], width="stretch", hide_index=True)
 
-    _section(6, "Downloads")
+    _section(6, "Publications and authors",
+             "Each paper appears once, in corpus order. The byline includes all authors, "
+             "using full names when available and abbreviated names otherwise.")
+    st.dataframe(tables["country_publications"], width="stretch", hide_index=True,
+                 column_config={"Title": st.column_config.TextColumn(width="large"),
+                                "Authors": st.column_config.TextColumn(width="large")})
+    st.download_button(
+        "Download publications and authors (CSV)",
+        exports[f"Results/{safe_name}_country_publications.csv"],
+        f"{safe_name}_country_publications.csv", "text/csv",
+    )
+
+    _section(7, "Downloads")
     st.download_button(
         "Download complete country case study (ZIP)",
         exports[f"{safe_name}_Chronotome_Case_Study.zip"],

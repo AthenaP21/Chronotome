@@ -3,7 +3,7 @@
 from .import_review import inspect_imports, review_imports, mapping_template, read_mapping_template
 from .project import open_project
 from .runner import (
-    DEFAULT_CONFIG,
+    DEFAULT_CONFIG, inspect_duplicates,
     run_advanced_analyses, run_advanced_thematic_analysis,
     run_chronotome, run_corpus_bibliometrics,
     run_country_case_study, run_entity_resolution,
@@ -17,7 +17,7 @@ from .runner import (
 
 __all__ = [
     "inspect_imports", "review_imports", "mapping_template", "read_mapping_template", "open_project",
-    "DEFAULT_CONFIG", "resolve_config", "run_chronotome",
+    "DEFAULT_CONFIG", "resolve_config", "run_chronotome", "inspect_duplicates",
     "run_ingestion", "run_entity_resolution",
     "run_corpus_bibliometrics", "run_geographic_bibliometrics", "run_country_case_study",
     "run_advanced_analyses",

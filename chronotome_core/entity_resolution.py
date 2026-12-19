@@ -14,6 +14,12 @@ import numpy as np
 import pandas as pd
 import pycountry
 
+from .affiliation_address_review import combined_address_review_table, review_combined_address
+from .institution_address_context import (
+    is_short_regional_university_name,
+    resolve_institution_address_context,
+)
+
 
 COUNTRY_ALIASES = {
     "PEOPLES R CHINA": "China", "PEOPLES R. CHINA": "China", "PEOPLES REP CHINA": "China",
@@ -158,12 +164,15 @@ _STREET_TERM = re.compile(
 )
 _STREET_START = re.compile(
     r"^(?:p\.?\s*o\.?\s*box|postfach|case\s+postale|apartado|boulevard|"
-    r"rue|avenue|avenida|via|viale|allee|sokak)\b", re.I,
+    r"rue|avenue|avenida|via|viale|allee|sokak|calle|(?:gpo\s+box|pob)\s+\d+)\b", re.I,
 )
 # Require an address number for "Way", which also appears in research names
 # (for example, Milky Way). A named French square starts with "Place" and
 # at least two capitalized name components in the imported address.
-_NUMBERED_WAY = re.compile(r"^\d+[a-z]?\s+.+\bway\b", re.I)
+_NUMBERED_WAY = re.compile(r"^\d+[a-z]?\s+.+\b(?:way|court)\b", re.I)
+_POSTAL_FRAGMENT = re.compile(r"^(?:[\w-]+(?: [\w-]+)+ dr|\d+(?:-\d+){1,2} [a-z]+(?: [a-z]+)?)$", re.I)
+_CONSULTANT_ROLE = re.compile(r"^(?:strategic planning|sr cyber secur) consultant$", re.I)
+_NAMED_SCHOOL_PARENT = re.compile(r"^(?:tecnol monterrey|cquniv(?:ersity)?(?: australia)?)$", re.I)
 _FRENCH_SQUARE = re.compile(r"^(?i:place)(?:\s+[A-Z][\w'’.-]*){2,}$")
 _CAMPUS_OR_LOCALITY = re.compile(
     r"^(?:campus|ciudad\s+universit(?:aria|y)|compl(?:esso)?\s+universit(?:ario|y)"
@@ -176,6 +185,7 @@ _UNIT_START = re.compile(
     r"^(?:department|faculty|fac\b|division|div\b|laboratory|group|office|"
     r"departamento|departement|dipartimento|computational\s+physics)\b", re.I,
 )
+_ACADEMIC_UNIT_ABBREVIATION = re.compile(r"^(?:sch|dept|fac)\.?\s", re.I)
 _GENERIC_UNIT = re.compile(
     r"^(?:college|school|faculty|department|chair|division|group)\s+(?:of|for)\b"
     r"|^(?:astrophysics group|astronomy\s*&\s*astrophysics group|international faculty"
@@ -484,16 +494,31 @@ def extract_institution_custom(
     known_spans: list[tuple[int, int, str]] | None = [] if known_candidates is not None else None
     first_plausible = None
     rejected_locality_alias = False
+    unresolved_context_name = False
     for position, part in enumerate(parts):
         normalized = _normalize_institution(part)
         if _ADDRESS_ONLY_ALIAS.fullmatch(normalized):
             rejected_locality_alias = True
             continue
-        if (_address_fragment(normalized) or _LEGAL_SUFFIX.fullmatch(normalized)
+        if (_address_fragment(normalized) or _POSTAL_FRAGMENT.fullmatch(part) or _LEGAL_SUFFIX.fullmatch(normalized)
                 or _FUNDING_SCHEME.fullmatch(normalized)):
+            continue
+        is_contextual, contextual_label = resolve_institution_address_context(part, str(affiliation))
+        if is_contextual:
+            if contextual_label is None:
+                # Do not turn a missing campus into a shared institution node,
+                # even if a custom dictionary contains the generic spelling.
+                unresolved_context_name = True
+            else:
+                # Verified VNU-UET / Danang constituent evidence can include
+                # a parent name; choose the constituent, not the parent alone.
+                score = 64 if is_short_regional_university_name(part) else 24
+                candidates.append((score, part))
             continue
         key = _institution_alias_key(part, normalized, lookup)
         known = key is not None
+        if not known and _CONSULTANT_ROLE.fullmatch(part):
+            continue
         if key is not None and known_spans is not None:
             forced = _institution_override(normalized)
             known_spans.append((position, position + 1, forced[0] if forced else lookup[key]))
@@ -513,7 +538,7 @@ def extract_institution_custom(
             # faculty or a partner university appears in the same address.
             candidates.append((120 + min(len(part), 100) / 100, part))
             continue
-        if not generic and position == 0:
+        if not generic and (position == 0 or (position == 1 and _CONSULTANT_ROLE.fullmatch(parts[0]))):
             first_plausible = part
         if (known or university or acronym or company
                 or ((institution or additional_cue) and not generic)):
@@ -522,6 +547,11 @@ def extract_institution_custom(
                 + (10 if acronym else 0) + (6 if company else 0)
                 + (4 if institution and not university else 0) - (6 if generic else 0)
             )
+            # An abbreviated school/department fragment is weaker evidence
+            # than a separately named institution. Keep exact unit aliases
+            # and the fallback for a standalone unfamiliar name unchanged.
+            if not (known or university) and _ACADEMIC_UNIT_ABBREVIATION.match(part):
+                score -= 2
             # Don't let a slightly longer spelling outrank an earlier
             # recognized alias of the same kind in a joint affiliation.
             candidates.append((score + (0 if known else min(len(part), 100) / 100), part))
@@ -551,13 +581,35 @@ def extract_institution_custom(
                 next_position = end
 
     if candidates:
-        return max(candidates, key=lambda item: item[0])[1]
+        selected = max(candidates, key=lambda item: item[0])[1]
+        if re.match(r"^Sch\.?\s", selected, re.I) and not _institution_alias_key(
+            selected, _normalize_institution(selected), lookup
+        ):
+            parents = [part for part in parts if _NAMED_SCHOOL_PARENT.fullmatch(part)]
+            if len(parents) == 1:
+                return parents[0]
+        return selected
     # Don't replace a rejected locality alias with an unsupported first token
     # (for example, a program acronym with no matched institution in the row).
-    if (not rejected_locality_alias and first_plausible is not None
+    if (not rejected_locality_alias and not unresolved_context_name and first_plausible is not None
             and not canonicalize_country_name(first_plausible)):
         return first_plausible
     return None
+
+
+def _standardize_in_affiliation(raw, affiliation: str, lookup: dict[str, str], stats: ResolutionStats):
+    if isinstance(raw, str):
+        if _NAMED_SCHOOL_PARENT.fullmatch(raw) and not _institution_alias_key(raw, _normalize_institution(raw), lookup):
+            if raw.lower().startswith("cq") and affiliation.lower().endswith(", australia"):
+                return "CQUniversity Australia"
+            if raw.lower() == "tecnol monterrey" and affiliation.lower().endswith(", mexico"):
+                return "Tecnológico de Monterrey"
+        contextual, label = resolve_institution_address_context(raw, affiliation)
+        if contextual:
+            if label is not None:
+                stats.complex_patterns["Institution resolved from address context"] += 1
+            return label
+    return standardize_institution_name(raw, lookup, stats)
 
 
 def extract_country(affiliation):
@@ -645,7 +697,7 @@ def _review_joint_affiliations(
     audit_rows = []
     credited: dict[str, list[str]] = {}
     for (address, raw, named), count in joint_counts.most_common():
-        selected = standardize_institution_name(raw, lookup, ResolutionStats())
+        selected = _standardize_in_affiliation(raw, address, lookup, ResolutionStats())
         eligible = [name for name in named if name != selected]
         extras = approvals.pop(address, [])
         invalid = set(extras) - set(eligible)
@@ -693,18 +745,36 @@ def resolve_entities(
     exploded = exploded[exploded["Affiliations_Cleaned"].ne("")].copy()
     lookup = alias_info["lookup"]
     joint_counts: Counter[tuple[str, str | None, tuple[str, ...]]] = Counter()
+    combined_findings = {}
+
+    def exact_alias_name(text: str) -> str | None:
+        normalized = _normalize_institution(text)
+        key = _institution_alias_key(text, normalized, lookup)
+        if key is not None:
+            override = _institution_override(normalized)
+            return override[0] if override else lookup[key]
+        return None
 
     def extract_for_audit(affiliation: str) -> str | None:
         named: set[str] = set()
         institution = extract_institution_custom(affiliation, lookup, known_candidates=named)
         if len(named) > 1:
             joint_counts[(affiliation, institution, tuple(sorted(named)))] += 1
+        if named and affiliation not in combined_findings:
+            finding = review_combined_address(_affiliation_parts(affiliation), named, alias_name=exact_alias_name)
+            if finding is not None:
+                combined_findings[affiliation] = finding
         return institution
 
     exploded["Institution_Raw"] = exploded["Affiliations_Cleaned"].apply(extract_for_audit)
     exploded["Country_Raw"] = exploded["Affiliations_Cleaned"].apply(extract_country)
-    exploded["Institution_Extracted"] = exploded["Institution_Raw"].apply(
-        lambda value: standardize_institution_name(value, lookup, stats)
+    exploded["Institution_Extracted"] = [
+        _standardize_in_affiliation(raw, address, lookup, stats)
+        for raw, address in zip(exploded["Institution_Raw"], exploded["Affiliations_Cleaned"])
+    ]
+    exploded["Affiliation_Review_Required"] = exploded["Affiliations_Cleaned"].isin(combined_findings)
+    combined_review = combined_address_review_table(
+        exploded.loc[exploded["Affiliation_Review_Required"]], combined_findings
     )
     multiple_named_institutions, credited_addresses = _review_joint_affiliations(
         joint_counts, lookup, joint_affiliation_credits,
@@ -721,7 +791,7 @@ def resolve_entities(
     )
     keep = [column for column in ["Chronotome_ID", "Article_Index", "Title", "Publication Year", "DOI",
         "Affiliations_Cleaned", "Institution_Raw", "Institution_Extracted", "Institutions_Credited",
-        "Country_Raw", "Country_Standardized"] if column in exploded]
+        "Affiliation_Review_Required", "Country_Raw", "Country_Standardized"] if column in exploded]
     affiliation_table = exploded[keep].copy().dropna(subset=["Institution_Extracted"])
     countries = exploded.groupby("Article_Index")["Country_Standardized"].apply(
         lambda values: sorted(set(values.dropna()))
@@ -764,6 +834,7 @@ def resolve_entities(
         ("Affiliations with an extracted institution", int(exploded["Institution_Extracted"].notna().sum())),
         ("Affiliations without an extracted institution", int(unresolved_institutions["Occurrences"].sum())),
         ("Affiliations with multiple known institutions", sum(joint_counts.values())),
+        ("Affiliations to check against original author addresses", int(exploded["Affiliation_Review_Required"].sum())),
         ("Affiliations with additional reviewed credit",
          int(exploded["Affiliations_Cleaned"].isin(credited_addresses).sum())),
         ("Affiliations with a standardized country", int(exploded["Country_Standardized"].notna().sum())),
@@ -785,6 +856,7 @@ def resolve_entities(
             "unresolved_countries": _counter_table(stats.unresolved_countries, "Unresolved country fragment"),
             "unresolved_institutions": unresolved_institutions,
             "multiple_named_institutions": multiple_named_institutions,
+            "combined_affiliation_review": combined_review,
             "institution_frequencies": institution_frequencies,
             "country_frequencies": exploded["Country_Standardized"].value_counts().rename_axis("Country").reset_index(name="Affiliations"),
         },

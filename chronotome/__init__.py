@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-__version__ = "2.0.1"
+__version__ = "2.0.2"
 
 __all__ = ["DEFAULT_CONFIG", "resolve_config", "run_chronotome", "__version__",
            "run_ingestion", "inspect_imports", "review_imports", "mapping_template", "read_mapping_template",
-           "open_project"]
+           "inspect_duplicates", "open_project"]
 
 
 def __getattr__(name: str):

@@ -24,6 +24,7 @@ from .descriptive_bibliometrics import (
     add_internal_mncs, configure_publication_style, normalize_doc_type,
 )
 from .entity_resolution import canonicalize_country_name
+from .preprocessing import select_author_text
 
 try:
     from adjustText import adjust_text
@@ -820,6 +821,14 @@ def country_case_study_analysis(
     warnings: list[str] = []
     total_papers = len(country_papers)
 
+    # Keep one row per corpus paper, even for multiple affiliations or missing years.
+    columns = ["Title", "Publication Year"]
+    columns.extend(name for name in ("DOI", "Chronotome_ID") if name in country_papers)
+    publications = country_papers.reindex(columns=columns).reset_index(drop=True)
+    publications["Publication Year"] = publications["Publication Year"].convert_dtypes()
+    publications.insert(0, "Paper", np.flatnonzero(country_mask) + 1)
+    publications.insert(2, "Authors", select_author_text(country_papers).array)
+
     if "Databases" in country_papers.columns:
         database_values = country_papers["Databases"].apply(ensure_list).explode()
         database = _frequency_table(database_values, "Database", 100)
@@ -915,6 +924,7 @@ def country_case_study_analysis(
 
     tables = {
         "country_case_summary": summary,
+        "country_publications": publications,
         "country_publication_timeline": country_timeline,
         "country_rank_evolution": ranking,
         "country_productivity_categories": category_table,
@@ -942,6 +952,9 @@ def country_case_study_analysis(
     }
     for key, title in report_titles.items():
         report_parts.extend(["", title, "-" * len(title), tables[key].to_string(index=False)])
+    # Avoid padding every row to the longest title and byline in the corpus.
+    report_parts.extend(["", "PUBLICATIONS AND AUTHORS", "------------------------",
+                         publications.to_csv(sep="\t", index=False).rstrip("\n")])
     safe_name = re.sub(r"[^\w\-]+", "_", country_name).strip("_") or "Country"
     return {
         "country": country_name,

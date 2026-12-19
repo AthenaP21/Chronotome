@@ -28,6 +28,7 @@ from .export import (
 from .entity_resolution import resolve_entities
 from .descriptive_bibliometrics import add_internal_mncs, run_descriptive_bibliometrics
 from .dimensions import combine_dimensions
+from .duplicate_review import review_table
 from .geographic_bibliometrics import (
     advanced_country_analysis, country_case_study_analysis,
     geographic_distribution_analysis,
@@ -161,7 +162,8 @@ def _release_result_figures(result: dict) -> None:
 
 def prisma_table(report: dict) -> pd.DataFrame:
     total_loaded = sum(report["source_counts"].values())
-    total_removed = report["removed_by_doi"] + report["removed_by_title_year"] + report.get("excluded_by_time_filter", 0)
+    total_removed = (report["removed_by_doi"] + report["removed_by_title_year"]
+                     + report["removed_by_review"] + report.get("excluded_by_time_filter", 0))
     rows = [
         *(("Identification", f"Records identified from {source}", count)
           for source, count in report["source_counts"].items()),
@@ -171,6 +173,7 @@ def prisma_table(report: dict) -> pd.DataFrame:
         ("Screening", "Records before deduplication", report["merged_total"]),
         ("Screening", "Duplicates removed by DOI", report["removed_by_doi"]),
         ("Screening", "Duplicates removed by title/year", report["removed_by_title_year"]),
+        ("Screening", "Duplicates removed by manual review", report["removed_by_review"]),
         ("Screening", "Excluded by time filter", report["excluded_by_time_filter"]),
         ("Screening", "Total records removed", total_removed),
         ("Included", "Final records", report["final_total"]),
@@ -182,7 +185,7 @@ def prisma_text_report(report: dict) -> str:
     """Format the notebook's textual PRISMA-style reporting block."""
     excluded = report.get("excluded_by_time_filter", 0)
     total_loaded = sum(report["source_counts"].values())
-    total_removed = report["removed_by_doi"] + report["removed_by_title_year"] + excluded
+    total_removed = report["removed_by_doi"] + report["removed_by_title_year"] + report["removed_by_review"] + excluded
     expected = report["merged_total"] - total_removed
     sanity = "Passed." if expected == report["final_total"] else "FAILED — counts require review."
     sources = "\n".join(f"Records identified from {source}: {count:,}"
@@ -202,6 +205,7 @@ Total records after merge:          {report['merged_total']:,}
 Total records before deduplication: {report['merged_total']:,}
 Duplicates removed by DOI:          {report['removed_by_doi']:,}
 Duplicates removed by Title/Year:   {report['removed_by_title_year']:,}
+Duplicates removed by review:       {report['removed_by_review']:,}
 Excluded by Time Filter:            {excluded:,}
 ------------------------------------------------
 Total records removed:              {total_removed:,}
@@ -213,8 +217,38 @@ Final records in dataset:           {report['final_total']:,}
 Sanity Check: {sanity}"""
 
 
+def _match_import(import_plan, harmonized, report, warnings, duplicate_decisions):
+    """Run the same enrichment and matching before preview or final ingestion."""
+    from .linked_tables import source_identity
+
+    merged = harmonized
+    selected = import_plan["selected"]
+    dimensions_report = pd.DataFrame()
+    crosswalk = range(len(merged))
+    if import_plan.get("combine_dimensions"):
+        merged, crosswalk, dimensions_report = combine_dimensions(merged, selected)
+        unmatched = int(dimensions_report["Status"].ne("Matched").sum())
+        if unmatched:
+            warnings.append(f"{unmatched:,} Dimensions rows had no complementary match. "
+                            "They were retained for normal deduplication.")
+    report["dimensions_pairs"] = len(crosswalk) - len(merged)
+    report["merged_total"] = len(merged)
+    final, duplicates, audit = deduplicate(
+        merged, report, include_audit=True, fallback_identity=source_identity(selected, crosswalk),
+        review_duplicates=True, duplicate_decisions=duplicate_decisions,
+    )
+    return final, duplicates, audit, crosswalk, dimensions_report
+
+
+def inspect_duplicates(import_plan: dict) -> dict:
+    """Preview potential pairs after automatic matching and before the year filter."""
+    harmonized, report, warnings = harmonize(import_plan["selected"])
+    _, _, audit, _, _ = _match_import(import_plan, harmonized, report, warnings, None)
+    return audit["duplicate_review"]
+
+
 def run_ingestion(scopus_files=None, wos_files=None, modes=None, config=None, include_archive=True,
-                  *, files=None, import_plan=None):
+                  *, files=None, import_plan=None, duplicate_decisions: Mapping[str, str] | None = None):
     """Use a reviewed collection, a single automatic upload or explicitly grouped source files."""
     if sum((files is not None, import_plan is not None, bool(scopus_files or wos_files or modes))) != 1:
         raise ValueError("Provide files, one reviewed import_plan, or source-specific inputs.")
@@ -237,27 +271,26 @@ def run_ingestion(scopus_files=None, wos_files=None, modes=None, config=None, in
         import_plan = plan_for_sources(groups, modes or {})
     warnings = list(import_plan["warnings"])
     selected = import_plan["selected"]
-    merged, report, harmonization_warnings, preprocessing_audit = harmonize(selected, include_audit=True)
-    harmonized = merged
+    harmonized, report, harmonization_warnings, preprocessing_audit = harmonize(selected, include_audit=True)
     warnings.extend(harmonization_warnings)
-    dimensions_report = pd.DataFrame()
-    crosswalk = range(len(merged))
-    if import_plan.get("combine_dimensions"):
-        merged, crosswalk, dimensions_report = combine_dimensions(merged, selected)
-        unmatched = int(dimensions_report["Status"].ne("Matched").sum())
-        if unmatched:
-            warnings.append(f"{unmatched:,} Dimensions rows had no complementary match. "
-                            "They were retained for normal deduplication.")
-    report["dimensions_pairs"] = len(crosswalk) - len(merged)
-    report["merged_total"] = len(merged)
-    from .linked_tables import source_identity, linked_tables_for
-    final, duplicate_doi_records, deduplication_audit = deduplicate(
-        merged, report, include_audit=True, fallback_identity=source_identity(selected, crosswalk),
+    from .linked_tables import linked_tables_for
+    final, duplicate_doi_records, deduplication_audit, crosswalk, dimensions_report = _match_import(
+        import_plan, harmonized, report, warnings, duplicate_decisions,
     )
+    manual = deduplication_audit.pop("duplicate_review")
+    if manual["warning"]:
+        warnings.append(manual["warning"])
+    if not manual["pairs"].empty and duplicate_decisions is None:
+        warnings.append(f'{len(manual["pairs"]):,} potential duplicate pairs were left separate '
+                        'without a review decision. See potential_duplicates.csv.')
     row_ids = deduplication_audit.pop("row_ids")
+    if report["ambiguous_title_year_records"]:
+        warnings.append(
+            f'{report["ambiguous_title_year_records"]:,} records without a DOI matched more than one '
+            'DOI by title and year. No DOI was assigned automatically. See title_year_review.csv.'
+        )
     if not dimensions_report.empty:
         dimensions_report["Chronotome_ID"] = [row_ids[i - 1] for i in dimensions_report["Enriched row"]]
-    del merged
     records_before_time_filter = len(final)
     undated = int(final["Publication Year"].isna().sum())
     if config["enable_time_filter"] and 0 < undated < len(final):
@@ -313,6 +346,10 @@ def run_ingestion(scopus_files=None, wos_files=None, modes=None, config=None, in
             files[f"linked_tables/{name}.csv"] = dataframe_csv(table_data)
     if not duplicate_doi_records.empty:
         files["duplicate_doi_records_review.csv"] = dataframe_csv(duplicate_doi_records)
+    if not deduplication_audit["title_year_review"].empty:
+        files["title_year_review.csv"] = dataframe_csv(deduplication_audit["title_year_review"])
+    if not manual["pairs"].empty:
+        files["potential_duplicates.csv"] = dataframe_csv(review_table(manual))
     if not import_plan["overlaps"].empty:
         files["import_overlap.csv"] = dataframe_csv(import_plan["overlaps"])
     offset = 0
@@ -370,6 +407,11 @@ def run_ingestion(scopus_files=None, wos_files=None, modes=None, config=None, in
         "records_with_multiple_source_files": int(report.get("records_with_multiple_source_files", 0)),
         "doi_based_fusion_groups": int(report.get("doi_based_fusion_groups", 0)),
         "title_year_based_fusion_groups": int(report.get("title_year_based_fusion_groups", 0)),
+        "title_year_doi_matches": report["title_year_doi_matches"],
+        "ambiguous_title_year_records": report["ambiguous_title_year_records"],
+        "potential_duplicate_pairs": report["potential_duplicate_pairs"],
+        "removed_by_review": report["removed_by_review"],
+        "kept_separate": report["kept_separate"],
         "doi_values_changed_by_normalization": int(report.get("doi_values_changed_by_normalization", 0)),
         "no_doi_complete_title_year": int(report.get("no_doi_complete_title_year", 0)),
         "retained_missing_title": int(report.get("retained_missing_title", 0)),
@@ -388,6 +430,7 @@ def run_ingestion(scopus_files=None, wos_files=None, modes=None, config=None, in
         "processed_data": final, "duplicate_doi_records": duplicate_doi_records, "prisma": report,
         "prisma_table": table, "prisma_text": text_report, "verifications": public_verifications,
         "preprocessing_audit": preprocessing_audit, "deduplication_audit": deduplication_audit,
+        "duplicate_review": manual,
         "temporal_audit": temporal_audit,
         "warnings": list(dict.fromkeys(warnings)), "exports": files,
         "metadata": metadata, "config": config,
@@ -432,6 +475,7 @@ def run_entity_resolution(
         ("country_frequencies.csv", resolved["audit"]["country_frequencies"]),
         ("unresolved_institutions.csv", resolved["audit"]["unresolved_institutions"]),
         ("multiple_named_institutions.csv", resolved["audit"]["multiple_named_institutions"]),
+        ("combined_affiliation_review.csv", resolved["audit"]["combined_affiliation_review"]),
         ("alias_collisions.csv", resolved["alias_info"]["collisions"]),
         ("backup_canonicals_ignored.csv", resolved["alias_info"]["backup_ignored"]),
         ("complex_pattern_matches.csv", resolved["audit"]["complex_patterns"]),
@@ -567,15 +611,14 @@ def run_country_case_study(
         f"Plots/{safe_name}_Deep_Dive_Analysis.pdf": figure_pdf(result["figure"]),
         f"Results/{safe_name}_Statistical_Report.txt": result["report_text"].encode("utf-8"),
     }
-    for name, table in result["tables"].items():
-        if isinstance(table, pd.DataFrame) and not table.empty:
-            files[f"Results/{safe_name}_{name}.csv"] = dataframe_csv(table)
-    workbook = io.BytesIO()
-    with pd.ExcelWriter(workbook, engine="openpyxl") as writer:
-        for name, table in result["tables"].items():
-            if isinstance(table, pd.DataFrame) and not table.empty:
-                table.to_excel(writer, index=False, sheet_name=name[:31])
-    files[f"Results/{safe_name}_Country_Case_Study.xlsx"] = workbook.getvalue()
+    tables = {name: table for name, table in result["tables"].items() if not table.empty}
+    for name, table in tables.items():
+        files[f"Results/{safe_name}_{name}.csv"] = dataframe_csv(table)
+    # Stream long paper lists and preserve titles starting with "=" as text.
+    row_limit = 1_048_575
+    if len(result["tables"]["country_publications"]) > row_limit:
+        result["warnings"].append("The Excel paper list reached its row limit. The CSV contains every publication.")
+    files[f"Results/{safe_name}_Country_Case_Study.xlsx"] = _regional_workbook(tables, max_rows=row_limit)
     _attach_archive(files, f"{safe_name}_Chronotome_Case_Study.zip", include_archive)
     _release_result_figures(result)
     return {**result, "exports": files}
@@ -969,6 +1012,7 @@ def run_chronotome(
     ingestion_result: dict | None = None,
     files=None,
     import_plan: dict | None = None,
+    duplicate_decisions: Mapping[str, str] | None = None,
     progress_callback=None,
 ):
     """Run the selected Chronotome analyses and their prerequisites.
@@ -978,6 +1022,8 @@ def run_chronotome(
     warnings, downloadable workflow artifacts, metadata, and resolved config.
     """
     config = resolve_config(config)
+    if ingestion_result is not None and duplicate_decisions is not None:
+        raise ValueError("Apply duplicate decisions to the original exports, not a completed ingestion.")
     if ingestion_result is not None and any(x is not None for x in (files, import_plan, scopus_files, wos_files)):
         raise ValueError("Use either the completed ingestion or new inputs, not both.")
     plan = workflow_plan(config)
@@ -1089,6 +1135,7 @@ def run_chronotome(
     if ingestion_result is None:
         ingestion = run_ingestion(
             scopus_files=scopus_files, wos_files=wos_files, modes=modes, files=files, import_plan=import_plan,
+            duplicate_decisions=duplicate_decisions,
             config={
                 "enable_time_filter": bool(config["enable_time_filter"]),
                 "collection_year": config["collection_year"],

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "chronotome"
-version = "2.0.1"
+version = "2.0.2"
 description = "A reproducible local workflow for bibliographic data preparation and analysis."
 readme = "README.md"
 authors = [

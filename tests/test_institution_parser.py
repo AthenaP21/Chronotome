@@ -27,6 +27,152 @@ class InstitutionParserTests(unittest.TestCase):
     def standardized(self, affiliation):
         return standardize_institution_name(self.raw(affiliation), self.lookup, ResolutionStats())
 
+    def test_mbzuai_acronym_and_full_name_resolve_to_one_institution(self):
+        university = "Mohamed bin Zayed University of Artificial Intelligence"
+        for name in ("MBZUAI", "mbzuai", university, university + " (MBZUAI)",
+                     "Mohamed Bin Zayed Univ Artificial Intelligence",
+                     "Mohamed Bin Zayed Univ Artificial Intelligence MBZ",
+                     "Mohamed Bin Zayed Univ Artificial Intelligence MB"):
+            with self.subTest(name=name):
+                self.assertEqual(self.standardized(f"{name}, Abu Dhabi, United Arab Emirates"), university)
+        for name in ("MB", "MBZ", "Zayed University", "Mohamed Bin Zayed University for Humanities"):
+            with self.subTest(name=name):
+                self.assertNotEqual(self.standardized(f"{name}, Abu Dhabi, United Arab Emirates"), university)
+
+    def test_promoted_cuza_names_keep_the_romanian_display_label(self):
+        names = [
+            "Universitatea „Alexandru Ioan Cuza” din Iași",
+            "Universitatea Alexandru Ioan Cuza din Iasi",
+            "Alexandru Ioan Cuza University of Iasi",
+            '"Alexandru Ioan Cuza" University of Iasi',
+            "Alexandru Ioan Cuza Univ",
+            "AI Cuza Univ IASI",
+            "A1 ICuza Univ",
+            "UAIC",
+        ]
+        result = resolve_entities(pd.DataFrame({"Affiliations": [f"{name}, Iasi, Romania" for name in names]}))
+        self.assertEqual(result["affiliations"]["Institution_Extracted"].tolist(), [names[0]] * len(names))
+        self.assertNotEqual(self.standardized("Univ Iasi, Iasi, Romania"), names[0])
+
+    def test_explicit_institution_outranks_an_unregistered_abbreviated_unit(self):
+        self.assertEqual(
+            self.raw("Vellore Inst Technol, Sch Informat Technol & Engn, Vellore 632014, Tamil Nadu, India"),
+            "Vellore Inst Technol",
+        )
+        self.assertEqual(
+            self.standardized("SmartThings R&D Group, Samsung Electronics, Suwon, South Korea"),
+            "Samsung Electronics",
+        )
+        self.assertNotEqual(
+            self.standardized("SmartThings R&D Group, Suwon, South Korea"),
+            "Samsung Electronics",
+        )
+
+    def test_address_numbers_and_roles_are_not_organization_names(self):
+        examples = [
+            "POB 610, Nairobi, Kenya", "GPO Box 42, London, England",
+            "3 Example Court, London, England", "1-12-3 Example, Tokyo, Japan",
+            "Univ Murcia, Calle Campus Univ, Murcia, Spain",
+            "Strategic planning consultant, Highmark Wholecare",
+            "Sr Cyber Secur Consultant, SecureWorks, Providence, USA",
+        ]
+        result = resolve_entities(pd.DataFrame({"Affiliations": examples}))
+        self.assertEqual(result["affiliations"]["Institution_Raw"].tolist(),
+                         ["Univ Murcia", "Highmark Wholecare", "SecureWorks"])
+        self.assertEqual(result["audit"]["unresolved_institutions"]["Occurrences"].sum(), 4)
+
+    def test_generic_school_does_not_replace_a_named_institution_or_specific_school(self):
+        result = resolve_entities(pd.DataFrame({"Affiliations": [
+            "CQUniv, Sch Engn & Technol, Rockhampton, Australia",
+            "Tecnol Monterrey, Sch Business, Monterrey, Mexico",
+            "Tecnol Monterrey, EGADE Business Sch, Monterrey, Mexico",
+        ]}))
+        self.assertEqual(result["affiliations"]["Institution_Extracted"].tolist()[:2],
+                         ["CQUniversity Australia", "Tecnológico de Monterrey"])
+        self.assertEqual(result["affiliations"].iloc[2]["Institution_Raw"], "EGADE Business Sch")
+
+    def test_reviewed_spellings_in_bundled_dictionary(self):
+        for raw, target in (
+            ("Natl Res Council Italy CNR", "National Research Council of Italy (CNR)"),
+            ("Univ Basque Country UPV EHU", "University of the Basque Country (UPV/EHU)"),
+            ("Univ Engn & Technol Taxila", "University of Engineering and Technology Taxila"),
+            ("NIT Patna", "National Institute of Technology Patna"),
+            ("Univ Sfax", "University of Sfax"),
+            ("Hamad Bin Khalifa Univ", "Hamad Bin Khalifa University"),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(self.standardized(raw), target)
+
+    def test_generic_nit_requires_address_context_even_with_a_supplied_alias(self):
+        dictionary = io.BytesIO(json.dumps({
+            "Wrong aggregate node": ["Natl Inst Technol"],
+        }).encode())
+        result = resolve_entities(pd.DataFrame({"Affiliations": [
+            "Natl Inst Technol, Dept Informat Technol, Raipur 492010, Chhattisgarh, India",
+            "Natl Inst Technol, Dept Informat Technol, Raipur 492010, Madhya Pradesh, India",
+            "Natl Inst Technol, India",
+        ]}), alias_json_file=dictionary)
+        self.assertEqual(result["article_summary"]["Institutions_Extracted"].tolist(),
+                         [["National Institute of Technology Raipur"], [], []])
+        self.assertEqual(result["article_summary"]["Institutions_Network_Eligible"].tolist(),
+                         [["National Institute of Technology Raipur"], [], []])
+        self.assertEqual(result["article_summary"]["Countries_Extracted"].tolist(), [["India"]] * 3)
+        self.assertEqual(result["affiliations"]["Institution_Raw"].tolist(), ["Natl Inst Technol"])
+        self.assertEqual(result["audit"]["unresolved_institutions"]["Occurrences"].sum(), 2)
+
+    def test_generic_nust_uses_country_and_independent_address_evidence(self):
+        generic = "Natl Univ Sci & Technol"
+        pakistan_nust = "National University of Sciences and Technology (NUST)"
+        politehnica = "National University of Science and Technology POLITEHNICA Bucharest"
+        dictionary = io.BytesIO(json.dumps({"Incorrect combined node": [generic]}).encode())
+        result = resolve_entities(pd.DataFrame({"Affiliations": [
+            f"{generic}, Dept Elect Engn, Islamabad, Pakistan",
+            f"{generic}, Politehn Bucharest, 313 Splaiul Independentei, Bucharest 060042, Romania",
+            f"{generic}, Pakistan",
+            f"{generic}, Bucharest, Romania",
+        ]}), alias_json_file=dictionary)
+        expected = [[pakistan_nust], [politehnica], [], []]
+        for column in ("Institutions_Extracted", "Institutions_Network_Eligible"):
+            self.assertEqual(result["article_summary"][column].tolist(), expected)
+        self.assertEqual(result["article_summary"]["Countries_Extracted"].tolist(),
+                         [["Pakistan"], ["Romania"], ["Pakistan"], ["Romania"]])
+        self.assertEqual(result["affiliations"]["Institution_Raw"].tolist(), [generic, generic])
+        self.assertEqual(result["audit"]["unresolved_institutions"]["Occurrences"].sum(), 2)
+        self.assertEqual(result["joint_affiliation_credits"], {})
+
+    def test_short_universities_keep_named_constituents_and_reject_global_aliases(self):
+        uet = "Univ Engn & Technol"
+        ust = "Univ Sci & Technol"
+        dictionary = io.BytesIO(json.dumps({
+            "Vietnam National University": ["Vietnam Natl Univ"],
+            "University of Danang": ["Univ Danang"],
+            "Wrong aggregate node": [uet, ust],
+        }).encode())
+        result = resolve_entities(pd.DataFrame({"Affiliations": [
+            f"Vietnam Natl Univ, {uet}, Hanoi, Vietnam",
+            f"Univ Danang, {ust}, Danang, Vietnam",
+            f"{uet}, Taxila 47080, Pakistan",
+            f"{ust}, Bannu, Pakistan",
+            f"{uet}, Islamabad, Pakistan",
+            f"{ust}, Daejeon, South Korea",
+        ]}), alias_json_file=dictionary)
+        expected = [
+            ["VNU University of Engineering and Technology"],
+            ["The University of Danang – University of Science and Technology"],
+            ["University of Engineering and Technology Taxila"],
+            ["University of Science and Technology Bannu"],
+            [],
+            [],
+        ]
+        for column in ("Institutions_Extracted", "Institutions_Network_Eligible"):
+            self.assertEqual(result["article_summary"][column].tolist(), expected)
+        self.assertEqual(result["affiliations"]["Institution_Raw"].tolist(), [uet, ust, uet, ust])
+        self.assertEqual(result["article_summary"]["Countries_Extracted"].tolist(),
+                         [["Viet Nam"], ["Viet Nam"], ["Pakistan"], ["Pakistan"], ["Pakistan"], ["South Korea"]])
+        self.assertEqual(result["audit"]["unresolved_institutions"]["Occurrences"].sum(), 2)
+        self.assertTrue(result["audit"]["multiple_named_institutions"].empty)
+        self.assertFalse(result["joint_affiliation_credits"])
+
     def test_alias_lookup_uses_expanded_keys_without_clobbering_literal_keys(self):
         self.assertEqual(
             self.standardized("CNES Ctr Spatial Toulouse, 18 Ave Edouard Belin, France"),

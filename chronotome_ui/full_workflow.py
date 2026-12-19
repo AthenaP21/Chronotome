@@ -21,6 +21,7 @@ from chronotome_core.workflow_plan import ADVANCED_ANALYSES, REGIONAL_SCOPES, us
 from chronotome_ui.batch_controls import batch_profile, extra_limitations, extra_settings
 from chronotome_ui.concept_controls import concept_options, describe_map_units
 from chronotome_ui.import_review import render_import_review
+from chronotome_ui.duplicate_review import render_duplicate_review
 from chronotome_ui.citation_sources import render_citation_source
 from chronotome_ui.lexical_controls import parse_thesaurus_text, render_lexical_controls
 from chronotome_ui.state import readiness_for_display
@@ -246,6 +247,9 @@ def _raw_capabilities(request):
     chosen = st.session_state.get("full-citation-source", "primary")
     identity = (request.signature, enabled, cutoff or datetime.now().year, chosen)
     if cache not in st.session_state or st.session_state[cache][0] != identity:
+        # A failed switch must not leave the previous profile paired with a
+        # different collection's review (or bypass duplicate review on return).
+        st.session_state.pop(cache, None)
         plan = request.plan()
         data, _, _ = harmonize(plan["selected"])
         data = apply_time_filter(data, enabled, cutoff)
@@ -255,7 +259,10 @@ def _raw_capabilities(request):
         providers = observed_sources(observations)
         if chosen in providers:
             data["Cited by"] = data["Cited by"].where(data["Primary Database"].eq(chosen))
-        st.session_state[cache] = identity, dataset_readiness(data), providers, batch_profile(data)
+        profile = identity, dataset_readiness(data), providers, batch_profile(data)
+        del data
+        request.duplicate_preview("full", plan)
+        st.session_state[cache] = profile
     return st.session_state[cache][1:]
 
 
@@ -274,6 +281,8 @@ def render_full_workflow():
     ingestion_result = current_ingestion if source_choice.startswith("Reuse") else None
     report, providers, profile = None, (), None
     request = None
+    decisions = None
+    review_complete = True
     if ingestion_result is not None:
         st.success(f"From Data ingestion: {len(ingestion_result['processed_data']):,} documents.")
         report = ingestion_result.get("readiness")
@@ -291,6 +300,12 @@ def render_full_workflow():
         if request:
             try:
                 report, providers, profile = _raw_capabilities(request)
+                key, preview = request.duplicate_preview("full")
+                if preview and preview["warning"]:
+                    st.warning(preview["warning"])
+                if preview and not preview["pairs"].empty:
+                    decisions = render_duplicate_review(preview, key=key)
+                    review_complete = len(decisions) == len(preview["pairs"])
             except ValueError as exc:
                 st.error(str(exc))
                 request = None
@@ -439,12 +454,15 @@ def render_full_workflow():
         )
         can_run = valid_selection
     else:
-        input_signature = ("raw-uploads", request.signature if request else None)
-        can_run = request is not None and valid_selection
+        input_signature = ("raw-uploads", request.signature if request else None,
+                           tuple(sorted((decisions or {}).items())))
+        can_run = request is not None and valid_selection and review_complete
     workflow_signature = (input_signature, tuple((key, str(value)) for key, value in config.items()))
 
     _section(4, "Review and run")
     _run_preview(selection, plan)
+    if not review_complete:
+        st.info("Choose Merge records or Keep separate for each potential duplicate in section 1.")
     if st.button("Run selected workflow", type="primary", disabled=not can_run, key="run-all-workflow"):
         try:
             # Do not keep a previous master archive resident while creating its replacement.
@@ -461,6 +479,7 @@ def render_full_workflow():
 
                 result = run_chronotome(
                     import_plan=request.plan() if ingestion_result is None else None,
+                    duplicate_decisions=decisions,
                     config=config, ingestion_result=ingestion_result,
                     progress_callback=progress,
                 )

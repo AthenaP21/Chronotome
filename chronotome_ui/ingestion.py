@@ -9,6 +9,7 @@ import streamlit as st
 
 from chronotome_core import DEFAULT_CONFIG, run_ingestion
 from chronotome_ui.import_review import render_import_review
+from chronotome_ui.duplicate_review import render_duplicate_review
 from chronotome_ui.navigation import navigate_to_page
 from chronotome_ui.state import clear_downstream_state, readiness_for_display
 
@@ -60,7 +61,9 @@ The field mapping table shows where each original column appears in the combined
             """
 #### How duplicate records are combined
 
-Chronotome matches records by DOI, ignoring differences in case, spaces, resolver links and trailing citation punctuation. Records without a DOI can match each other only when both the normalized title and publication year agree.
+Chronotome matches normalized DOIs first. Records without a DOI can match by normalized title and publication year. If both fields agree across databases and identify a single DOI, Chronotome links the records to that DOI. Different DOIs never merge automatically.
+
+After automatic matching, you can compare potential duplicates with similar abstracts. Choose **Merge records** or **Keep separate** for each pair before applying the year filter.
 
 The record with the most citations supplies the main details. Ties follow import order. Other records in the group fill gaps, and all contributing databases and filenames are retained.
             """
@@ -95,11 +98,40 @@ To exclude a year that is still being indexed, keep only papers published before
         cutoff_source if enable_time_filter else "Disabled",
         int(collection_year) if enable_time_filter and cutoff_source == "Manual collection year" else None,
     )
-    if st.button("Harmonize and deduplicate", type="primary"):
+    plan = None
+    decisions = None
+    key, preview = request.duplicate_preview("ingestion")
+    reviewing = preview is not None and not preview["pairs"].empty
+    submit = not reviewing and st.button("Harmonize and deduplicate", type="primary")
+    try:
+        if submit:
+            with st.spinner("Checking for potential duplicates…"):
+                plan = request.plan()
+                key, preview = request.duplicate_preview("ingestion", plan)
+    except ValueError as exc:
+        st.error(f"Chronotome could not check the records: {exc}")
+        return
+    if preview and not preview["pairs"].empty:
+        decisions = render_duplicate_review(preview, key=key)
+        processing_signature += (tuple(sorted(decisions.items())),)
+        complete = len(decisions) == len(preview["pairs"])
+        applied = st.session_state.get("ingestion_result_signature") == processing_signature
+        if applied:
+            st.success("Decisions applied. Change a choice above to revise the dataset.")
+        submit = st.button("Apply decisions and finish ingestion", type="primary",
+                           disabled=not complete or applied)
+        if not submit and not applied:
+            if complete:
+                st.caption("Apply your decisions to update the dataset and its downloads.")
+            if "ingestion_results" in st.session_state:
+                st.info("The previous dataset stays in use until you apply these decisions.")
+            return
+    if submit:
         try:
             with st.spinner("Combining records and counting duplicates…"):
                 new_result = run_ingestion(
-                    import_plan=request.plan(),
+                    import_plan=plan if plan is not None else request.plan(),
+                    duplicate_decisions=decisions,
                     config={"enable_time_filter": enable_time_filter,
                             "collection_year": (int(collection_year) if enable_time_filter and
                                                 cutoff_source == "Manual collection year" else None)},
@@ -107,9 +139,13 @@ To exclude a year that is still being indexed, keep only papers published before
                 clear_downstream_state("ingestion")
                 st.session_state["ingestion_results"] = new_result
                 st.session_state["ingestion_result_signature"] = processing_signature
+            if decisions is not None:
+                # Refresh the apply button and the availability of downstream pages.
+                st.rerun()
             st.success("Your publication dataset is ready.")
         except ValueError as exc:
             st.error(f"Chronotome could not complete ingestion: {exc}")
+            return
 
     results = st.session_state.get("ingestion_results")
     if results is None:
@@ -129,6 +165,12 @@ def _linked_tables(results):
                             format_func=lambda key: key.replace("_", " ").capitalize())
         table = tables[name]
         st.caption(f"{len(table):,} rows · Preview of the first 100. Join to the publications on Chronotome_ID.")
+        if name == "references":
+            sources = tables["provenance"]
+            supplied = sources["File ID"].isin(table["File ID"].unique())
+            databases = sources.loc[supplied, "Database"].unique()
+            st.caption("Reference lists supplied by: " + ", ".join(databases) +
+                       ". A reference count alone does not provide a list.")
         st.dataframe(table.head(100), hide_index=True, width="stretch")
         filename = f"linked_tables/{name}.csv"
         st.download_button("Download table", results["exports"][filename], f"{name}.csv", "text/csv")
@@ -226,13 +268,26 @@ def _ingestion_results(results):
     with dedup_result_tab:
         st.markdown("#### Duplicate records by matching rule")
         st.dataframe(results["deduplication_audit"]["summary"], width="stretch", hide_index=True)
+        if "potential_duplicates.csv" in results["exports"]:
+            st.download_button(
+                "Download duplicate decisions (CSV)", results["exports"]["potential_duplicates.csv"],
+                "potential_duplicates.csv", "text/csv",
+            )
         st.markdown("#### Matching rules")
         st.dataframe(results["deduplication_audit"]["rules"], width="stretch", hide_index=True)
+        review = results["deduplication_audit"]["title_year_review"]
+        if not review.empty:
+            st.markdown("#### Records missing a DOI in one database")
+            st.dataframe(review, width="stretch", hide_index=True)
+            st.download_button(
+                "Download title and year matches for review", results["exports"]["title_year_review.csv"],
+                "title_year_review.csv", "text/csv",
+            )
         enrichment = results["deduplication_audit"]["enrichment_by_column"]
         if enrichment.empty:
-            st.info("No missing fields were filled from DOI matches.")
+            st.info("No missing fields were filled from duplicate records.")
         else:
-            st.markdown("#### Metadata recovered from DOI duplicates")
+            st.markdown("#### Metadata recovered from duplicate records")
             st.dataframe(enrichment, width="stretch", hide_index=True)
     with temporal_result_tab:
         st.dataframe(results["temporal_audit"], width="stretch", hide_index=True)
@@ -242,7 +297,8 @@ def _ingestion_results(results):
         st.code(results["prisma_text"], language=None)
         st.dataframe(results["prisma_table"], width="stretch", hide_index=True)
         report = results["prisma"]
-        expected = report["merged_total"] - report["removed_by_doi"] - report["removed_by_title_year"] - report["excluded_by_time_filter"]
+        expected = (report["merged_total"] - report["removed_by_doi"] - report["removed_by_title_year"]
+                    - report["removed_by_review"] - report["excluded_by_time_filter"])
         if expected == report["final_total"]:
             st.success("The record counts match the final dataset.")
         else:

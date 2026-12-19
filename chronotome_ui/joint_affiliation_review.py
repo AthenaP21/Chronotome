@@ -15,7 +15,7 @@ _CREDITED = "Additional institutions credited"
 
 
 def render_joint_affiliation_review(
-    audit: pd.DataFrame, credits: Mapping[str, Sequence[str]],
+    audit: pd.DataFrame, credits: Mapping[str, Sequence[str]], combined_review: pd.DataFrame,
 ) -> dict[str, Sequence[str]] | None:
     """Return an updated review only when a researcher applies or removes credit."""
     with st.expander("Review joint affiliations (optional)"):
@@ -61,6 +61,13 @@ def render_joint_affiliation_review(
             f"Parser selected: {row['Selected institution'] or 'Unresolved'}. "
             f"Applying a decision here covers {row['Occurrences']:,} occurrences of this exact cleaned address."
         )
+        evidence = combined_review.loc[combined_review["Affiliations_Cleaned"].eq(address)]
+        if not evidence.empty:
+            st.markdown("**Check the author affiliations on these papers**")
+            st.caption("Credit a name only if it applies to every occurrence below. "
+                       "Leave uncertain names unselected.")
+            st.dataframe(evidence[["Title", "Authors", "Publication Year", "DOI", "Original affiliations"]],
+                         hide_index=True, width="stretch")
         approved = tuple(row[_CREDITED])
         context = hashlib.sha256(address.encode()).hexdigest()[:20]
         names_key = f"entity-joint-names-{context}"

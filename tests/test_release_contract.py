@@ -82,7 +82,7 @@ class WorkflowContractTests(unittest.TestCase):
 
         with (ROOT / "pyproject.toml").open("rb") as metadata:
             version = tomllib.load(metadata)["project"]["version"]
-        self.assertEqual(version, "2.0.1")
+        self.assertEqual(version, "2.0.2")
         self.assertEqual(chronotome.__version__, version)
         # pip check alone does not detect an incompatible NumPy/Arrow binary pair.
         frame = pd.DataFrame({"Cited by": pd.array([0, None], dtype="Int64")})
@@ -374,6 +374,17 @@ class WorkflowContractTests(unittest.TestCase):
 
 
 class ProvenanceAndDeduplicationTests(unittest.TestCase):
+    def test_repeated_editorial_heading_is_not_a_title_year_identifier(self):
+        scopus = pd.DataFrame([{"Title": "Editorial", "Year": 2024, "Authors": "Smith",
+                               "Source title": "Earth", "DOI": "10.1000/a"}])
+        wos = pd.DataFrame([{"Article Title": "Editorial.", "Publication Year": 2024,
+                             "Authors": "Doe", "Source Title": "Ocean"}])
+        merged, prisma, _, _ = _harmonize(scopus, wos)
+        result, _, _ = deduplicate(merged, prisma, include_audit=True)
+        self.assertEqual(len(result), 2)
+        self.assertEqual(prisma["title_year_doi_matches"], 0)
+        self.assertEqual(normalize_title_key("Editorial: Planetary systems"), "editorialplanetarysystems")
+
     def test_cross_database_fusion_preserves_primary_and_all_provenance(self):
         scopus = pd.DataFrame([{
             "Title": "A shared paper", "Year": 2020, "Cited by": 12,
@@ -421,6 +432,48 @@ class ProvenanceAndDeduplicationTests(unittest.TestCase):
         for missing in (None, "", "NA", "n/a", "nan", "None", "NULL", "<NA>", pd.NA):
             self.assertTrue(pd.isna(normalize_doi(missing)))
         self.assertEqual(normalize_doi("10.1000/a(b):c_d;"), "10.1000/a(b):c_d")
+
+    def test_only_complete_cross_database_keys_can_supply_a_missing_doi(self):
+        scopus = pd.DataFrame([
+            {"Title": "A shared paper", "Year": 2020, "Cited by": 12, "DOI": "N/A"},
+            {"Title": "A shared paper", "Year": 2021, "Cited by": 9},
+            {"Title": "A shared paper", "Year": None, "Cited by": 1},
+            {"Title": None, "Year": 2020, "Cited by": 1},
+            {"Title": "A different paper", "Year": 2020, "Cited by": 1},
+        ])
+        wos = pd.DataFrame([{
+            "Article Title": "A shared paper", "Publication Year": 2020,
+            "Times Cited, WoS Core": 4, "DOI": "10.1000/a", "CR": "Ref A; Ref B",
+        }])
+        merged, prisma, _, _ = _harmonize(scopus, wos)
+        result, _, audit = deduplicate(merged, prisma, include_audit=True)
+        self.assertEqual(len(result), 5)
+        self.assertEqual(result.at[0, "Primary Database"], "Scopus")
+        self.assertEqual(result.at[0, "DOI"], "10.1000/a")
+        self.assertEqual(result.at[0, "Cited References Raw"], "Ref A; Ref B")
+        self.assertEqual(result["DOI"].notna().sum(), 1)
+        self.assertEqual(audit["row_ids"][0], audit["row_ids"][-1])
+        self.assertEqual(prisma["title_year_doi_matches"], 1)
+        self.assertEqual(prisma["title_year_based_fusion_groups"], 1)
+        self.assertEqual(prisma["doi_based_fusion_groups"], 0)
+
+    def test_mixed_matching_rules_count_each_removal_once(self):
+        scopus = pd.DataFrame([
+            {"Title": "Test", "Year": 2020, "DOI": "10.1000/a"},
+            {"Title": "Test", "Year": 2020, "DOI": "doi:10.1000/A."},
+            {"Title": "Test", "Year": 2020, "DOI": ""},
+        ])
+        wos = pd.DataFrame([{"Article Title": "Test", "Publication Year": 2020}])
+        merged, prisma, _, _ = _harmonize(scopus, wos)
+        result, doi_review, audit = deduplicate(merged, prisma, include_audit=True)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(len(set(audit["row_ids"])), 1)
+        self.assertEqual(prisma["duplicate_groups_fused"], 1)
+        self.assertEqual(prisma["removed_by_doi"], 1)
+        self.assertEqual(prisma["removed_by_title_year"], 2)
+        self.assertEqual(prisma["title_year_doi_matches"], 2)
+        self.assertEqual(doi_review["DOI"].tolist(), ["10.1000/a", "10.1000/a"])
+        self.assertEqual(len(audit["title_year_review"]), 2)
 
     def test_incomplete_no_doi_records_remain_separate(self):
         scopus = pd.DataFrame([

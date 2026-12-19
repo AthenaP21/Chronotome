@@ -10,7 +10,7 @@ import pandas as pd
 from streamlit.testing.v1 import AppTest
 
 from chronotome_core.database_sensitivity import (
-    _local_records, _membership, _overlap, _rank_agreement, _vocabulary_divergence, database_sensitivity,
+    _local_records, _membership, _overlap, _rank_agreement, _resolvers, _vocabulary_divergence, database_sensitivity,
 )
 from chronotome_core.entity_resolution import resolve_entities
 from chronotome_core.export import raster_export_policy
@@ -40,6 +40,22 @@ class DatabaseSensitivityTests(unittest.TestCase):
             cls.data = resolved["article_summary"]
             cls.report = database_sensitivity(cls.data, ingestion=cls.ingestion,
                                               term_source="Author keywords", resolution=resolved)
+
+    def test_source_rankings_use_the_same_campus_and_country_as_entity_resolution(self):
+        addresses = [
+            "Univ Engn & Technol, Taxila 47080, Pakistan",
+            "Univ Engn & Technol, Islamabad, Pakistan",
+            "Univ Danang, Univ Sci & Technol, Danang, Vietnam",
+            "Natl Univ Sci & Technol, Politehn Bucharest, Bucharest, Romania",
+            "Natl Inst Technol, Raipur 492010, Chhattisgarh, India",
+        ]
+        resolved = resolve_entities(pd.DataFrame({"Affiliations": addresses}))
+        identify, _ = _resolvers(resolved)
+        for address, row in zip(addresses, resolved["article_summary"].itertuples()):
+            with self.subTest(address=address):
+                self.assertEqual(identify(address), (set(row.Countries_Extracted),
+                                                     set(row.Institutions_Extracted),
+                                                     set(row.Institutions_Network_Eligible)))
 
     def test_agreement_does_not_assign_primary_metadata_to_secondary_sources(self):
         tables = self.report["tables"]
