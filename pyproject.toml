@@ -27,7 +27,7 @@ dependencies = [
     "pandas>=2.0,<3",
     # Gensim 4.3.3 requires NumPy 1.x. Streamlit needs a compatible Arrow build.
     "numpy>=1.26.4,<2",
-    "pyarrow>=24,<25",
+    "pyarrow>=24,<28",
     "matplotlib>=3.7,<4",
     "seaborn>=0.12,<1",
     "scipy>=1.10,<1.14",
